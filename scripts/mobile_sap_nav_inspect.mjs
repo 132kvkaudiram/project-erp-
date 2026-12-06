@@ -1,0 +1,7 @@
+import {writeFile} from 'node:fs/promises';
+import {connectMobile} from './mobile_cdp.mjs';
+const s=await connectMobile({match:'https://dashboard.upptcl.org'});try{
+console.log(await s.evaluate(`(()=>{const f=document.getElementById('ToolbarOkCode');return {title:document.title,viewport:[innerWidth,innerHeight],field:f?{rect:JSON.stringify(f.getBoundingClientRect()),style:getComputedStyle(f).cssText,display:getComputedStyle(f).display,visibility:getComputedStyle(f).visibility,parent:f.parentElement.outerHTML.slice(0,7000)}:null,commands:[...document.querySelectorAll('[title],[aria-label]')].filter(e=>/command|transaction|ok.code|expand|collapse/i.test((e.title||'')+' '+e.getAttribute('aria-label'))).slice(0,18).map(e=>({tag:e.tagName,id:e.id,title:e.title,aria:e.getAttribute('aria-label'),rect:JSON.stringify(e.getBoundingClientRect())}))}})()`));
+console.log('ancestors',await s.evaluate(`(()=>{let f=document.getElementById('ToolbarOkCode');const a=[];while(f&&a.length<10){a.push({id:f.id,tag:f.tagName,display:getComputedStyle(f).display,visibility:getComputedStyle(f).visibility,rect:JSON.stringify(f.getBoundingClientRect()),style:f.getAttribute('style'),html:a.length===2?f.outerHTML.slice(0,3500):''});f=f.parentElement}return a})()`));
+const shot=await s.send('Page.captureScreenshot');await writeFile('verification/mobile-keys-1.3.58/nav-stall.png',Buffer.from(shot.data,'base64'));
+}finally{s.close()}

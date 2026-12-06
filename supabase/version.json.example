@@ -1,0 +1,7 @@
+{
+  "_comment": "Copy this file to your Supabase Storage public bucket 'updates' as version.json. Edit latestVersion + apkUrl + releaseNotes for every release, then upload the new APK next to it.",
+  "latestVersion": "1.1.0",
+  "apkUrl": "https://<your-supabase-project>.supabase.co/storage/v1/object/public/updates/app-release.apk",
+  "releaseNotes": "• 4-AI Fast Consensus OCR (Gemini 3.7 Flash + 3.1 Flash-Lite + 3.1 Pro + Muse Spark)\n• Fixed: daily tripping entries now save reliably\n• New: in-app APK auto-updater",
+  "force": false
+}

@@ -1,0 +1,5 @@
+import {readFile,writeFile} from 'node:fs/promises';
+const previous=await readFile('RELEASE_1.3.78.md','utf8');
+const notes='# v1.3.79 — 23 October 2026\n\nSupply WhatsApp now shares a JPG image only. The WhatsApp text generator, text deep link and clipboard handler have been removed from Supply Position. The native StationShare plugin sends ACTION_SEND image/jpeg with EXTRA_STREAM and URI read permission directly to WhatsApp (Business fallback, then image chooser if neither is installed). It never attaches EXTRA_TEXT. PDF/JPG exports remain under one Export button. Web uses file sharing or a JPG download. No message is automatically sent to a recipient.\n\nIncludes all v1.3.78 changes below. Final Android versionCode: 86.\n\n'+previous.replace(/^# .*\n/,'## Included sync and earlier corrections\n');
+await writeFile('RELEASE_1.3.79.md',notes);
+for(const path of ['MOBILE_OCR_WEBGUI_CHANGE_REPORT_2026-10-13.md','MOBILE_OCR_IMPLEMENTATION_PLAN_2026-10-13.md','CLOUD_GRID_OCR_IMPLEMENTATION_2026-10-14.md']){const s=await readFile(path,'utf8');if(!s.includes('## v1.3.79 —'))await writeFile(path,s+'\n\n'+notes.replace(/^# /,'## '));}

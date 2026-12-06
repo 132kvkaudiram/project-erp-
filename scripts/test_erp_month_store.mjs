@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+globalThis.__SUPABASE_TEST_MOCK__=true;
+globalThis.fetch=async()=>{throw Error('No network permitted in monthly preparation')};
+const {saveErpSet,getErpSet,deleteErpHour,deleteErpSet,listErpSets}=await import('../src/lib/erpStore.js');
+const {prepareSupplyMonthReport}=await import('../src/lib/supplyMonthReport.js');
+const row=v=>({P51:{v:String(v),observed:true},P13:{v:'134',observed:true},P28:{v:'33',observed:true}});
+await saveErpSet({date:'2026-10-12',hours:[1,2],grid:{1:row(72),2:row(88),3:row(999)}});
+await saveErpSet({date:'2026-10-12',hours:[3,4],grid:{1:row(999),3:row(90),4:row(85)}});
+const set=await getErpSet('2026-10-12');assert.deepEqual(set.reviewedHours,[1,2,3,4]);assert.deepEqual(set.hours,[3,4]);assert.equal(set.grid[1].P51.v,'72','unselected raw grid cannot overwrite reviewed history');
+const before=JSON.stringify(await listErpSets());
+let report=await prepareSupplyMonthReport('10-2026',{now:new Date('2026-11-01T00:00Z')});
+assert.equal(report.maxLoad.unwal.load,'90');assert.equal(report.maxLoad.unwal.time,'03:00');assert.equal(report.maxLoad.unwal.date,'12-10-2026');assert.equal(report.erpCoverage.savedHours,4);assert.equal(JSON.stringify(await listErpSets()),before);
+await deleteErpHour('2026-10-12',3);report=await prepareSupplyMonthReport('10-2026',{now:new Date('2026-11-01T00:00Z'),base:report});assert.equal(report.maxLoad.unwal.load,'88');assert.equal(report.maxLoad.unwal.time,'02:00');assert.equal(report.erpCoverage.savedHours,3);
+report.maxLoad.unwal.manual=true;report.maxLoad.unwal.load='123';await saveErpSet({date:'2026-10-12',hours:[5],grid:{5:row(200)}});
+report=await prepareSupplyMonthReport('10-2026',{now:new Date('2026-11-01T00:00Z'),base:report});assert.equal(report.maxLoad.unwal.load,'123');
+await deleteErpSet('2026-10-12');assert.equal((await listErpSets()).length,0);
+console.log('PASS ERP 8-hour chunk accumulation; selected-only persisted values; reviewed-source monthly integration with date/time; deleted-hour recomputation; manual override; no network/source writes in report preparation.');

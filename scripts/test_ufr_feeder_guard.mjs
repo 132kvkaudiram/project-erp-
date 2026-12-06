@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { ufrFeederWarnings, UFR_FEEDERS } from '../src/lib/ufrFeederGuard.js';
+const event = (feederId, startTime = '17:40', extra = {}) => ({ feederId, startTime, endTime: '17:45', faultType: 'ufr', ...extra });
+const all = UFR_FEEDERS.map(([id], i) => event(id, '17:40', { endTime: `17:${45 + i}` }));
+assert.deepEqual(ufrFeederWarnings(all), []);
+const before = JSON.stringify(all);
+assert.deepEqual(ufrFeederWarnings(all.slice(0, 3))[0].missing, ['gajpur']);
+assert.equal(JSON.stringify(all), before);
+assert.equal(ufrFeederWarnings([...all, event('gajpur', '18:10')]).length, 1);
+assert.equal(ufrFeederWarnings([...all, event('gajpur', '18:10')])[0].missing.length, 3);
+assert.deepEqual(ufrFeederWarnings([event('bansgaon_tehsil'), event('Bansgaon Ist'), event('UNVAL'), event('Gaipur')]), []);
+assert.equal(ufrFeederWarnings([event('unwal', '17:40', { faultType: 'sd', remark: 'UFR testing' })]).length, 0);
+assert.equal(ufrFeederWarnings([event('unwal', '?')]).length, 1);
+assert.equal(ufrFeederWarnings([...all.map(e => ({ ...e, date: '12-10-2026' })), event('unwal', '17:40', { date: '13-10-2026' })]).length, 1);
+assert.deepEqual(ufrFeederWarnings(all.flatMap(e => [e, e])), []);
+console.log('PASS UFR per-start/date feeder check, aliases, distinct restoration times, duplicates, ambiguous time, no S/D change and no fabricated events.');

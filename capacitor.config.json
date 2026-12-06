@@ -1,0 +1,8 @@
+{
+  "appId": "com.kauriram.energy",
+  "appName": "Kauriram Daily Energy",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

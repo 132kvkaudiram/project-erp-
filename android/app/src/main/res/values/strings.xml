@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Kauriram Daily Energy</string>
+    <string name="title_activity_main">Kauriram Daily Energy</string>
+    <string name="package_name">com.kauriram.energy</string>
+    <string name="custom_url_scheme">com.kauriram.energy</string>
+</resources>

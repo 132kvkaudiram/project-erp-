@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {dailyMeterSample,checkDailyMeterPairs,dailyGridPages} from '../src/lib/dailyGridOcr.js';
+for(const raw of ['1234567','932.977','0.15','१२३४५६७.८'])assert(dailyMeterSample({raw,confidence:.99}).value!=='');
+assert.equal(dailyMeterSample({raw:'0',confidence:.99}).status,'numeric-zero-review');
+assert.equal(dailyMeterSample({raw:'0',confidence:.99,numericZeroConfirmed:true}).value,'0');
+for(const raw of ['','-','ON','12x34','1234567890123'])assert.equal(dailyMeterSample({raw,confidence:1}).value,'');
+assert.equal(dailyMeterSample({raw:'1234567',confidence:.5}).suggested,'1234567');
+assert.equal(dailyMeterSample({raw:'12',confidence:1,problem:'duplicate-id'}).value,'');
+const conflict=dailyMeterSample({raw:null,problem:'recheck-conflict',previousRaw:'1537132',latestRaw:'1537137'});assert.equal(conflict.value,'');assert.equal(conflict.suggested,'1537137');assert.match(conflict.reason,/1537132.*1537137/);
+const checked=checkDailyMeterPairs([{key:'a',field:'prev',value:'932.977'},{key:'a',field:'curr',value:'933748'}]);assert.equal(checked[1].value,'');assert.equal(checked[1].suggested,'933748');
+const lower=checkDailyMeterPairs([{key:'a',field:'prev',value:'100'},{key:'a',field:'curr',value:'90'}]);assert.equal(lower[1].value,'');
+assert.equal(dailyGridPages(Array.from({length:44},(_,i)=>({col:i%2}))).length,3);
+assert.equal(dailyGridPages(Array.from({length:66},(_,i)=>({col:i%3}))).length,3);
+const mismatched=checkDailyMeterPairs([{key:'a',field:'prev',value:'117973.6'},{key:'a',field:'curr',value:'117991.4'},{key:'a',field:'diff',value:'18.2'}]);assert(mismatched.slice(0,2).every(c=>c.value===''&&c.status==='written-difference-mismatch'));
+console.log('Daily meters: long numbers/decimals allowed, duplicate/weak/blank abstention, backwards/dropped-decimal review, bounded 8-row pages.');

@@ -1,0 +1,9 @@
+// Export source pixels on the phone for human verification, without new AI calls.
+import {connectMobile} from './mobile_cdp.mjs';
+import {readFile,writeFile} from 'node:fs/promises';
+const version=JSON.parse(await readFile('package.json','utf8')).version,out=`verification/mobile-keys-${version}`;
+const c=await connectMobile();try{
+ const parts=await c.evaluate(`(async()=>{const svg=document.querySelector('[data-offline-ocr] svg'),uri=svg.querySelector('image').getAttribute('href');const im=new Image();im.src=uri;await im.decode();const w=im.naturalWidth,h=im.naturalHeight;const ls=[...svg.querySelectorAll('line')];const xs=[0,...ls.filter(l=>l.getAttribute('x1')===l.getAttribute('x2')).map(l=>Number(l.getAttribute('x1'))),w].sort((a,b)=>a-b);const ys=[0,...ls.filter(l=>l.getAttribute('y1')===l.getAttribute('y2')).map(l=>Number(l.getAttribute('y1'))),h].sort((a,b)=>a-b);const out=[];for(const [name,a,b] of [['01-12',0,12],['17-24',16,28]])for(const [part,left,right] of [['132',4,10],['TF',10,28],['feeders-A',28,43],['feeders-B',43,58],['cap',58,64]]){const x0=xs[left],x1=xs[right],y0=Math.max(0,ys[a]-10),y1=Math.min(h,ys[b]+10),tw=xs[1];const ca=document.createElement('canvas');ca.width=Math.round((tw+20+x1-x0)*2);ca.height=Math.round((y1-y0)*2+40);const cx=ca.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,ca.width,ca.height);cx.fillStyle='#111';cx.font='bold 20px sans-serif';cx.fillText(name+' '+part+' | original source pixels',5,25);cx.drawImage(im,0,y0,tw,y1-y0,0,40,tw*2,(y1-y0)*2);cx.drawImage(im,x0,y0,x1-x0,y1-y0,(tw+20)*2,40,(x1-x0)*2,(y1-y0)*2);out.push({name:name+'-'+part,data:ca.toDataURL('image/png').split(',')[1]})}return out})()`,60000);
+ for(const p of parts)await writeFile(`${out}/review-${p.name}.png`,Buffer.from(p.data,'base64'));
+ console.log(parts.map(p=>p.name));
+}finally{c.close()}

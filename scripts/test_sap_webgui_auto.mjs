@@ -1,0 +1,38 @@
+// Run with --loader ./scripts/capgo-mock-loader.mjs. Behavioural controller
+// coverage; driver DOM, reset and file callbacks have dedicated regressions.
+import assert from 'node:assert/strict';
+import {buildDriverCode,parseWebguiAutoEvent,startWebguiAutoUpload} from '../src/lib/sapWebguiAuto.js';
+import {erpFilename} from '../src/lib/erpTemplate.js';
+import {InAppBrowser} from '@capgo/inappbrowser';
+const stored={};globalThis.localStorage={getItem:k=>stored[k]??null,setItem:(k,v)=>{stored[k]=String(v)}};
+const native=[];globalThis.Capacitor={nativePromise:async(p,m,args)=>{native.push({p,m,args});return m==='sendSapKey'?{sent:false}:{staged:true}}};
+const filename=erpFilename('2026-10-23',[1,2]);assert(filename.includes(' '));
+const row=Array.from({length:11},(_,i)=>i===0?'11138124':'x').join('\t'),text='header\r\n'+row+'\r\n'+row+'\r\n';
+new Function(buildDriverCode({filename,text,nativeKeys:true,nativeFile:true}));
+assert.equal(parseWebguiAutoEvent({detail:{type:'webgui_auto',stage:'RESULT',detail:{count:2}}}).detail.count,2);
+for(const value of [null,42,{type:'other'}])assert.equal(parseWebguiAutoEvent(value),null);
+assert.equal((await startWebguiAutoUpload({})).ok,false);
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const emit=(stage,detail={})=>InAppBrowser._emit('messageFromWebview',{detail:{type:'webgui_auto',stage,detail}});
+InAppBrowser._reset();
+const open=InAppBrowser.openWebView;
+InAppBrowser.openWebView=async opts=>{assert.equal(native.at(-1).m,'stageSapUploadFile');assert.deepEqual(native.at(-1).args,{filename,text});return open(opts)};
+let pending=startWebguiAutoUpload({filename,text,user:'test-user',pass:'test-only'});
+await pause(1750);
+assert.equal(InAppBrowser.calls.openWebView.length,1);
+assert(InAppBrowser.calls.executeScript.some(code=>code.includes('"nativeFile":true')));
+emit('NATIVE_KEY',{key:'F4',fieldId:'file-path'});await pause(20);
+assert(InAppBrowser.calls.executeScript.some(code=>code.includes('__KAURIRAM_NATIVE_KEY_FAILURE__')));
+emit('RESULT',{count:'2',msg:'Records inserted: 2',ok:true});await pause(20);
+assert(!native.some(c=>c.m==='clearSapUploadFile'),'stale result without Execute cannot complete');
+emit('EXEC');emit('RESULT',{count:'2',msg:'Records inserted: 2',ok:true});
+assert((await pending).ok);assert.equal(native.at(-1).m,'clearSapUploadFile');
+InAppBrowser.openWebView=open;
+InAppBrowser._reset();pending=startWebguiAutoUpload({filename,text});await pause(40);InAppBrowser._emit('closeEvent');
+assert((await pending).cancelled);assert.equal(native.at(-1).m,'clearSapUploadFile');
+InAppBrowser._reset();pending=startWebguiAutoUpload({filename,text});await pause(40);emit('SESSION_RESET_FAILED');
+assert.equal((await pending).ok,false);assert.equal(native.at(-1).m,'clearSapUploadFile');
+InAppBrowser._reset();pending=startWebguiAutoUpload({filename,text});await pause(40);emit('EXEC');emit('RESULT',{count:'1',msg:'Records inserted: 1',ok:true});
+assert.equal((await pending).ok,false);
+delete globalThis.Capacitor;
+console.log('PASS native TXT staged before opening SAP; real station filename and exact bytes; retry feedback; result requires current Execute/matching count; cache cleared on success, cancel and reset failure.');

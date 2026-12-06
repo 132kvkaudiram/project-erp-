@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {readCloudDailyGrid} from '../src/lib/dailyGridOcr.js';
+globalThis.document={createElement:()=>({width:200,height:100,toDataURL:()=> 'data:image/jpeg;base64,dGlsZQ==',getContext:()=>({fillRect(){},drawImage(){},fillText(){},strokeRect(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},measureText:s=>({width:s.length*6})})})};
+const rows=Array.from({length:22},(_,i)=>({key:`meter${i}`,label:`Meter ${i}`,mf:1}));
+const cal={w:200,h:660,xs:[0,100,200],ys:Array.from({length:23},(_,i)=>i*30),dailyReadBoth:true,dailyPreviousKeys:['meter1','meter18'],manualGrid:true,preserveCellEdges:true,canvas:{el:{}}};
+const requested=[];let calls=0;
+const answer=o=>{const ids=[...new Set(o.prompt.match(/r\d+_(?:curr|prev)/g))];requested.push(ids);return o.extract({cells:ids.map(id=>[id,id.endsWith('_prev')?'100.125':'101.375',.99])});};
+const options={provider:'groq',original:true};
+const partial=await readCloudDailyGrid(cal,rows,{...options,request:async(_image,o)=>{if(++calls===2)throw Object.assign(Error('All providers exhausted for this pending page'),{terminal:true});return answer(o);}});
+assert(partial.partial);assert.equal(partial.completedPages,1);
+const good=partial.readings.filter(r=>r.value!==''),completedIds=Object.keys(partial.samples);assert.equal(good.length,16);
+requested.length=0;
+const resumed=await readCloudDailyGrid(cal,rows,{...options,previous:partial,request:async(_image,o)=>answer(o)});
+assert(!resumed.partial);assert.equal(resumed.readings.length,44);assert(resumed.readings.every(r=>r.value!==''));
+for(const old of good)assert.deepEqual(resumed.readings.find(r=>r.key===old.key&&r.field===old.field),old);
+assert(requested.flat().every(id=>!completedIds.includes(id)));
+console.log(`PASS Daily partial resume: ${good.length} Previous/Present values kept, ${requested.flat().length} remaining boxes read, no completed box repeated.`);

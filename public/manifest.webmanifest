@@ -1,0 +1,38 @@
+{
+  "name": "Substation Daily & Monthly Energy Log",
+  "short_name": "Energy Log",
+  "description": "Offline-first daily & monthly energy meter log for 132/33 KV substations. Developed by Sandeep Kumar (ERP Code: 17400793).",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#042f2e",
+  "theme_color": "#042f2e",
+  "lang": "en-IN",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+// Crop the original sheet ON PHONE; no OCR/API call and no business write.
+import {readFile,writeFile} from 'node:fs/promises';
+import {connectMobile} from './mobile_cdp.mjs';
+import {execFileSync} from 'node:child_process';
+const pid=execFileSync('adb',['shell','pidof','com.kauriram.energy'],{encoding:'utf8'}).trim();execFileSync('adb',['forward','tcp:9223',`localabstract:webview_devtools_remote_${pid}`]);
+const c=await connectMobile(),source=(await readFile('C:/Users/Sandeep/Downloads/IMG_20261013_174816_1.jpg')).toString('base64');
+try{const parts=await c.evaluate(`(async()=>{const im=new Image();im.src='data:image/jpeg;base64,${source}';await im.decode();const src=document.createElement('canvas');src.width=Math.max(im.naturalWidth,im.naturalHeight);src.height=Math.min(im.naturalWidth,im.naturalHeight);const ctx=src.getContext('2d');if(im.naturalWidth<im.naturalHeight){ctx.translate(0,im.naturalWidth);ctx.rotate(-Math.PI/2)}ctx.drawImage(im,0,0);return [['energy',.055,.667,.33,.333],['remarks',.708,.667,.292,.333]].map(([name,x,y,w,h])=>{const ca=document.createElement('canvas');ca.width=src.width*w;ca.height=src.height*h;ca.getContext('2d').drawImage(src,src.width*x,src.height*y,src.width*w,src.height*h,0,0,ca.width,ca.height);return {name,data:ca.toDataURL('image/jpeg',.98).split(',')[1]}})})()`,60000);for(const p of parts)await writeFile(`verification/mobile-keys-1.3.58/${p.name}-source.jpg`,Buffer.from(p.data,'base64'));console.log(parts.map(p=>p.name));}finally{c.close()}

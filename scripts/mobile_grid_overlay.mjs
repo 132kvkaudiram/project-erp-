@@ -1,0 +1,4 @@
+import {connectMobile} from './mobile_cdp.mjs';
+import {writeFile} from 'node:fs/promises';
+const c=await connectMobile();
+try{const bytes=await c.evaluate(`(async()=>{const svg=document.querySelector('[data-offline-ocr] svg');const w=svg.viewBox.baseVal.width,h=svg.viewBox.baseVal.height;const ca=document.createElement('canvas');ca.width=w;ca.height=h;const ctx=ca.getContext('2d'),im=new Image();im.src=svg.querySelector('image').getAttribute('href');await im.decode();ctx.drawImage(im,0,0,w,h);for(const line of svg.querySelectorAll('line')){ctx.strokeStyle=line.getAttribute('stroke');ctx.globalAlpha=.5;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(+line.getAttribute('x1'),+line.getAttribute('y1'));ctx.lineTo(+line.getAttribute('x2'),+line.getAttribute('y2'));ctx.stroke()}return ca.toDataURL('image/png').split(',')[1]})()`);await writeFile('verification/mobile-keys-1.3.49/offline-calibration-full.png',Buffer.from(bytes,'base64'));}finally{c.close()}

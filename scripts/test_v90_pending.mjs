@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+const data=new Map();globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+const {addPending,getPending,removePending,_clearForTests}=await import('../src/lib/appsavyPendingStore.js');
+const item={scanDate:'12-10-2026',feederId:'unwal',startTime:'10:00'};
+data.set('appsavy_pending_restorations',JSON.stringify([{...item,id:'legacy',outageId:null}]));
+await addPending({...item,outageId:'123'});let rows=await getPending();assert.equal(rows.length,1);assert.equal(rows[0].id,'legacy');assert.equal(rows[0].outageId,'123');assert(!rows[0].unlinked);
+await Promise.all([addPending({...item,feederId:'gajpur',outageId:'124'}),addPending({...item,startTime:'11:00',outageId:'125'})]);assert.equal((await getPending()).length,3);
+await removePending('legacy');assert.equal((await getPending()).length,2);
+await _clearForTests();assert.equal((await getPending()).length,0);
+globalThis.localStorage.setItem=()=>{throw Error('quota')};await assert.rejects(addPending({...item,outageId:'126'}),/सहेजी नहीं/);
+console.log('PASS pending migration, link upgrade, concurrent saves, removals and storage failure.');

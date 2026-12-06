@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {buildDriverCode} from '../src/lib/sapWebguiAuto.js';
+const code=buildDriverCode({filename:'reviewed.txt',text:'a\tb\r\n'}),order=[],input={dispatchEvent:e=>order.push(e.type)};
+const start=code.indexOf('function injectFile()'),end=code.indexOf('function ensureFormat()',start),state={};
+class Event {constructor(type){this.type=type}}class DataTransfer {constructor(){this.files=[];this.items={add:f=>this.files.push(f)}}}class File {constructor(parts,name){this.parts=parts;this.name=name}}
+const injected=new Function('fileInputEl','pathValue','S','CFG','DataTransfer','File','Event','post','banner','clickDialogConfirm','var uploadControlCache={};'+code.slice(start,end)+'return injectFile();')(()=>input,()=>'',state,{filename:'reviewed.txt',content:'a\tb\r\n'},DataTransfer,File,Event,()=>{},()=>{},()=>order.push('confirm'));
+assert(injected);assert(state.injected);assert.deepEqual(order,['input','change','confirm']);assert.equal(input.files[0].name,'reviewed.txt');
+const a=code.indexOf('function clickDialogConfirm()'),b=code.indexOf('function fileNameOk(',a);let now=20000,clicks=0,loading=false;
+const button={disabled:false,getAttribute:()=>null},doc={getElementById:id=>id==='UpDownDialogChoose'?button:null},s={};
+const confirm=new Function('document','fileInputEl','S','Date','lsClick','isLoadingVisible','post','CFG',code.slice(a,b)+'return clickDialogConfirm;')(doc,()=>input,s,{now:()=>now},()=>clicks++,()=>loading,()=>{},{nativeKeys:false});
+assert(confirm());assert.equal(clicks,1);assert(!confirm());now+=2600;loading=true;assert(!confirm());loading=false;button.disabled=true;assert(!confirm());button.disabled=false;assert(confirm());assert.equal(clicks,2);
+console.log('PASS ready SAP file dialog confirmed immediately after file events; pending transfer/disabled button respected; confirmation throttled; no Execute involved.');
+button.id='UpDownDialogChoose';const posts=[];
+const nativeConfirm=new Function('document','fileInputEl','S','Date','lsClick','isLoadingVisible','post','CFG',code.slice(a,b)+'return clickDialogConfirm;')(doc,()=>input,{}, {now:()=>now},()=>{throw Error('Synthetic click must not be used on Android')},()=>false,(stage,detail)=>posts.push({stage,detail}),{nativeKeys:true});
+assert(nativeConfirm());assert.deepEqual(posts[0],{stage:'NATIVE_KEY',detail:{key:'Tap',fieldId:'UpDownDialogChoose'}});
+assert.equal(posts[1].stage,'FILE_CONFIRM');
+const nativeOrder=[],nativeInput={files:[],click:()=>nativeOrder.push('chooser'),dispatchEvent:e=>nativeOrder.push(e.type)},nativeState={};
+const injectNative=new Function('fileInputEl','pathValue','S','CFG','DataTransfer','File','Event','post','banner','clickDialogConfirm','var uploadControlCache={};'+code.slice(start,end)+'return injectFile;')(()=>nativeInput,()=>'',nativeState,{nativeFile:true,filename:'native.txt'},class{constructor(){throw Error('Android must use native file callback')}},File,Event,()=>{},()=>{},()=>false);
+assert(injectNative());assert.deepEqual(nativeOrder,['chooser']);assert(!nativeState.injected);
+assert(injectNative());assert.deepEqual(nativeOrder,['chooser'],'no repeated chooser while waiting');
+nativeInput.files=[{name:'native.txt'}];assert(injectNative());assert(nativeState.injected);assert.deepEqual(nativeOrder,['chooser'],'native callback already dispatched change; do not reopen picker');
+console.log('PASS Android native file callback path; no DataTransfer injection/repeated gallery launch.');
+const resumeStart=code.indexOf("    // Handle the file dialog before"),resumeEnd=code.indexOf("    if(uploadControls().variant",resumeStart);
+const resume=new Function('S','CFG','sessionStorage','uploadControls','pathValue','fileInputEl','injectFile','clickDialogConfirm','document',code.slice(resumeStart,resumeEnd)+'return S.injected;');
+const alreadyReady={stage:'BOOT',injected:false};
+assert(resume(alreadyReady,{runId:'test',filename:'native.txt'},{getItem:()=> 'native.txt'},()=>({ready:true}),()=>'/Z/temp/native.txt',()=>({files:[]}),()=>{throw Error('Hidden input must not restart upload')},()=>{throw Error('No confirmation after server path ready')},{}));
+assert.equal(alreadyReady.prePath,null);
+console.log('PASS server filename takes priority over stale empty hidden file input; no re-selection loop.');

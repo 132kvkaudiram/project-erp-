@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {createOcrScanStore} from '../src/lib/ocrScanStore.js';
+const full=new Map(),small=new Map(),db={setItem:async(k,v)=>full.set(k,structuredClone(v)),getItem:async k=>full.get(k)};
+let blocked=false;const storage={setItem:(k,v)=>{if(blocked)throw Error('QuotaExceeded');small.set(k,v)},getItem:k=>small.get(k),removeItem:k=>small.delete(k)};
+const store=createOcrScanStore(db,storage),r={at:20,imageUrl:'data:image/png;large',readings:[{value:'48',evidence:[{photo:'data:image/png;dot',text:'48'}]}]};
+await store.save('daily',r);assert.deepEqual(await store.load('daily'),r);assert(!small.get('daily').includes('data:image'));assert.equal(JSON.parse(small.get('daily')).readings[0].value,'48');
+small.set('settings','keep');blocked=true;await store.save('daily',{...r,at:30});assert.equal((await store.load('daily')).at,30);assert.equal(small.get('settings'),'keep');assert(!small.has('daily'));
+blocked=false;small.set('legacy',JSON.stringify({at:1,readings:[]}));assert.equal((await store.load('legacy')).at,1);
+const unavailable=createOcrScanStore({setItem:async()=>{throw Error('Disk')},getItem:async()=>{throw Error('Disk')}},storage);
+await unavailable.save('fallback',r);assert.deepEqual(await unavailable.load('fallback'),r);blocked=true;await assert.rejects(unavailable.save('new',r),/सहेज/);
+console.log('PASS full OCR photo persistence:IndexedDB roundtrip,compact cache,quota-full recovery,legacy load,settings preserved and explicit storage failure.');
+blocked=false;small.set('daily',JSON.stringify({at:40,__photoInIndexedDb:true}));await assert.rejects(store.load('daily'),/फोटो/);

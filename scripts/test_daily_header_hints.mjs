@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {findDailyHeaderHints,readDailyHeaderHints,rotateDailyHeaderHints} from '../src/lib/dailyHeaderHints.js';
+const a={text:'पिछली',x:544,y:1218,w:44,h:18,confidence:.93},b={text:'वर्तमान',x:613,y:1220,w:65,h:17,confidence:.86};
+const hints=findDailyHeaderHints([a,b,{...a}],3000,1754);assert.equal(hints.length,1);
+assert.equal(hints[0].previous.x,544/3000);assert.equal(hints[0].present.x,613/3000);
+const scaled=[a,b].map(e=>({...e,x:e.x*2,y:e.y*2,w:e.w*2,h:e.h*2}));assert.deepEqual(findDailyHeaderHints(scaled,6000,3508),hints);
+assert.equal(findDailyHeaderHints([{...a,text:'Previous'},{...b,text:'Present'}],3000,1754).length,1);
+assert.equal(findDailyHeaderHints([{...a,text:'Previous'},{...b,text:'Difference'}],3000,1754).length,0);
+assert.equal(findDailyHeaderHints([a,{...b,y:100}],3000,1754).length,0);
+const reversed=findDailyHeaderHints([a,{...b,x:480}],3000,1754);assert.equal(reversed.length,1);assert(reversed[0].present.x<reversed[0].previous.x,'Readable reversed labels must reach geometry as a conflict');
+assert.equal(findDailyHeaderHints([a,{...b,confidence:.2}],3000,1754).length,0);
+assert.equal(findDailyHeaderHints([a,{...b,w:Infinity}],3000,1754).length,0);
+const second=[a,b].map(e=>({...e,y:e.y-600}));assert.equal(findDailyHeaderHints([a,b,...second],3000,1754).length,2,'two tables must remain ambiguous');
+const rotated=rotateDailyHeaderHints(hints,1),back=rotateDailyHeaderHints(rotated,3);for(const name of ['previous','present'])for(const key of ['x','y','w','h'])assert(Math.abs(back[0][name][key]-hints[0][name][key])<1e-9);
+assert.equal(rotated[0].previous.x,hints[0].previous.y);assert.equal(rotated[0].previous.w,hints[0].previous.h);
+assert.deepEqual(await readDailyHeaderHints({width:3000,height:1754}),[],'web fallback does not call cloud');
+console.log('PASS Daily printed headings: Hindi/English pairs, scale invariance, duplicate engines, unrelated rows, reversed/low-confidence labels, ambiguity and no-cloud web fallback.');

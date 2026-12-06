@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {buildDriverCode} from '../src/lib/sapWebguiAuto.js';
+let tick,now=10000;const events=[],els={},field=()=>({value:'',dispatchEvent(){}}),user=field(),pass=field();let presses=0;
+const doc={title:'',getElementById:id=>els[id]||null,querySelector:s=>s.startsWith('#')?els[s.slice(1)]||null:null,querySelectorAll:()=>[],createElement:()=>({style:{},appendChild(){}}),body:{innerText:'',appendChild(){}},documentElement:{appendChild(){}}};
+const map=new Map(),storage={getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)},location={href:'https://dashboard.upptcl.org:8041/sap/bc/gui/sap/its/webgui'};
+vm.runInNewContext(buildDriverCode({runId:'delayed-login',user:'fixture-user',pass:'fixture-password',nativeKeys:true,sessionReset:true}),{window:{mobileApp:{postMessage:m=>events.push(m.detail)},sessionStorage:storage,location},document:doc,location,sessionStorage:storage,Date:{now:()=>now},setInterval:fn=>(tick=fn,1),clearInterval(){},setTimeout(){},Event:class{},MouseEvent:class{}});
+assert(events.some(e=>e.stage==='EASY_ACCESS'));
+els['sap-user']=user;els['sap-password']=pass;els.LOGON_BUTTON={dispatchEvent(){},click(){presses++}};doc.body.innerText='SAP Logon';now+=1200;tick();
+assert.equal(user.value,'fixture-user');assert.equal(pass.value,'fixture-password');assert.equal(presses,1);assert(events.some(e=>e.stage==='LOGIN'));assert(!events.some(e=>e.stage==='EXEC'));
+console.log('PASS SAP login appearing after initial blank DOM is recognized on the next tick; credentials filled once; no navigation retry wait or Execute.');

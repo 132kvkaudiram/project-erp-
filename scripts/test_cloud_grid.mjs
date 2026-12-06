@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import {erpGridManifest,paginateCloudGridJobs,cloudColumnLayout,grayContrastPixels,parseCloudGridAnswer,safeCloudSample,mergeCloudSamples,assembleCloudReadings,buildCloudGridPrompt,CLOUD_GRID_BATCH} from '../src/lib/cloudGridOcr.js';
+const manifest=erpGridManifest([19,13,13]);
+assert.equal(manifest.length,92);assert.equal(new Set(manifest.map(j=>j.id)).size,92);
+assert.equal(manifest.find(j=>j.id==='h19_c6').row,19); // :30 row must not shift 19:00
+assert.equal(manifest.find(j=>j.id==='h13_c15').key,'CUR_TF1');
+assert.equal(manifest.find(j=>j.id==='h13_c39').key,'CUR_TEHSIL');
+const lean=erpGridManifest([13],{phaseMode:'reference',temperatureAnchor:'oil'});assert.equal(lean.length,20);assert(!lean.some(j=>j.key.startsWith('WIND')));assert.equal(paginateCloudGridJobs(erpGridManifest([7,8,9,10,11,12,13,14],{phaseMode:'reference',temperatureAnchor:'oil'})).length,4);
+assert.throws(()=>erpGridManifest([0]),/1–8/);
+const gray=grayContrastPixels(new Uint8ClampedArray([90,130,160,255,120,120,120,255,128,128,128,255]),20);
+assert.equal(gray[0],gray[1]);assert.equal(gray[1],gray[2]);assert.equal(gray[3],255);
+assert.equal(gray[4],118);assert.equal(gray[8],128); // soft grayscale: faint tones not hard-thresholded
+const jobs=manifest.slice(0,3);
+const parsed=parseCloudGridAnswer({cells:[{id:jobs[0].id,raw:'79',confidence:.99},{id:jobs[0].id,raw:'97',confidence:.99},{id:jobs[1].id,raw:'७९',confidence:.95},{id:'h99_c999',raw:'666',confidence:1}]},jobs);
+assert.equal(parsed.cells[0].problem,'duplicate-id');assert.equal(parsed.cells[2].problem,'missing-id');
+assert.equal(safeCloudSample(parsed.cells[0],'CUR_GOLA').text,'');
+assert.equal(safeCloudSample(parsed.cells[1],'CUR_GOLA').text,'79');
+assert.equal(safeCloudSample({raw:null,confidence:1},'CUR_GOLA').suggested,'');
+assert.equal(safeCloudSample({raw:'',confidence:1},'CUR_GOLA').text,'');
+assert.equal(safeCloudSample({raw:'-',confidence:1},'CUR_GOLA').suggested,'0');
+assert.equal(safeCloudSample({raw:'-',confidence:1},'LOAD_TF1').text,'-'); // Explicit MW outage marker follows the station zero rule.
+assert.equal(safeCloudSample({raw:'112',confidence:.99},'LOAD_TF1').problem,'range');
+assert.equal(safeCloudSample({raw:'11.2',confidence:.99},'LOAD_TF1').text,'11.2');
+assert.equal(safeCloudSample({raw:'79',confidence:.4},'CUR_GOLA').problem,'weak');
+assert.equal(safeCloudSample({raw:'79',confidence:.85},'CUR_GOLA').text,'79');
+assert.equal(safeCloudSample({raw:'46',confidence:.85},'WIND_TF2').text,'46');
+assert.equal(safeCloudSample({raw:'46',confidence:.83},'WIND_TF2').problem,'weak');
+const disagreement=mergeCloudSamples({raw:'53',confidence:.98},{raw:'55',confidence:.98});
+assert.equal(disagreement.raw,null);assert.equal(disagreement.problem,'recheck-conflict');
+assert.equal(mergeCloudSamples(disagreement,{raw:'55',confidence:1}).problem,'recheck-conflict');
+const pixelJobs=erpGridManifest([13]).map(j=>({...j,box:{toDataURL:()=>''}}));
+const samples=Object.fromEntries(pixelJobs.map(j=>[j.id,{raw:j.key==='CUR_GOLA'?'79':null,confidence:.98}]));
+let rows=assembleCloudReadings(pixelJobs,samples);
+assert.equal(rows.find(r=>r.key==='CUR_GOLA').value,'79');assert.equal(rows.find(r=>r.key==='LOAD_TF1').value,'');
+samples.h13_c6={raw:'80',confidence:.98};samples.h13_c4={raw:'83',confidence:.98};samples.h13_c5={raw:'86',confidence:.98};
+rows=assembleCloudReadings(pixelJobs,samples);assert.equal(rows.find(r=>r.key==='CUR_GOLA').value,'83');
+samples.h13_c5={raw:'87',confidence:.98};rows=assembleCloudReadings(pixelJobs,samples);assert.equal(rows.find(r=>r.key==='CUR_GOLA').value,'');
+samples.h13_c7={raw:'137',confidence:.98};samples.h13_c8={raw:'138',confidence:.98};samples.h13_c9={raw:'138',confidence:.98};
+rows=assembleCloudReadings(pixelJobs,samples);assert.equal(rows.find(r=>r.key==='V132').value,'137');
+samples.h13_c6={raw:'80',confidence:.98};samples.h13_c4={raw:'80',confidence:.98};samples.h13_c5={raw:'83',confidence:.98};
+rows=assembleCloudReadings(pixelJobs,samples);assert.equal(rows.find(r=>r.key==='CUR_GOLA').value,'80');
+samples.h13_c5={raw:'82',confidence:.98};rows=assembleCloudReadings(pixelJobs,samples);assert.equal(rows.find(r=>r.key==='CUR_GOLA').value,'80');
+assert.equal(CLOUD_GRID_BATCH,48);assert.match(buildCloudGridPrompt(jobs),/never copy a neighbouring box/);
+const four=erpGridManifest([1,2,3,4]),pages=paginateCloudGridJobs(four);
+assert.equal(pages.length,4);assert(pages.every(p=>p.length<=48));
+assert.deepEqual(pages.flat().map(j=>j.id).sort(),four.map(j=>j.id).sort());
+for(const page of pages){const l=cloudColumnLayout(page);for(const col of l.columns)assert.deepEqual(page.filter(j=>j.col===col).map(j=>j.hour),[1,2,3,4]);for(const j of page){const p=l.positions.find(p=>p.id===j.id);assert.equal(l.columns[p.x],j.col);assert.equal(l.hours[p.y],j.hour)}}
+assert(paginateCloudGridJobs(erpGridManifest([1,2,3,4,5,6,7,8])).every(p=>p.length<=48));
+assert.equal(paginateCloudGridJobs(erpGridManifest([1])).length,1);
+assert.equal(safeCloudSample({raw:'52.0',confidence:1},'OIL_TF1').text,'');
+assert.equal(safeCloudSample({raw:'33.0',confidence:1},'V33_TF1').text,'');
+assert.equal(safeCloudSample({raw:'60.0',confidence:1},'CUR_TF1').text,'');
+console.log('Cloud grid: fixed row/column IDs, duplicate/missing-ID abstention, soft grayscale, decimal/blank/range/confidence guards and phase/recheck conflicts passed.');

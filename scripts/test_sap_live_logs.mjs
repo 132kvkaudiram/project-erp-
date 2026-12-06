@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {buildDriverCode} from '../src/lib/sapWebguiAuto.js';
+const code=buildDriverCode({}),start=code.indexOf('function parseResultScreen()'),end=code.indexOf('function dismissPopup()',start);
+const parse=(text,errors=0)=>new Function('document',code.slice(start,end)+'return parseResultScreen();')({body:{innerText:text},querySelectorAll:s=>s==='[title="Error"]'?Array(errors).fill({}):[]});
+const prefix='Display logs\nDate/Time/User\nZPM_MEASPOINT_COUNT\nMessage Text\n'+ ' '.repeat(100);
+const rejected=parse(prefix+'\nEnter a measurement reading\n1 - 15 of 224',224);assert.equal(rejected.ok,false);assert.equal(rejected.err,224);assert.equal(rejected.rec,'224');
+const accepted=parse(prefix+'\nMeasurement document 12345678 created\n1 - 15 of 224');assert.equal(accepted.ok,true);assert.equal(accepted.rec,'224');
+const counts=parse(prefix+'\n0\n0\n0\n224\nx\nMeasurement document 12345678 created');assert.equal(counts.ok,true);assert.equal(counts.rec,'224');assert.equal(counts.err,0);
+assert.equal(parse('Select upload file '+prefix+'\nExecute EmphasizedEnterx'),null);
+assert.equal(parse(prefix+'\nExecute EmphasizedEnterx'),null);
+console.log('Actual SAP missing-reading error icons terminate as failure; toolbar text never succeeds; log totals retained.');
+const navStart=code.indexOf('function tryOkCodeNav()'),navEnd=code.indexOf('function tryEasyAccessNav()',navStart),messages=[];
+const field={id:'ToolbarOkCode',value:'',getBoundingClientRect(){return {width:180,height:30}},dispatchEvent(){},focus(){this.value=''}};
+const reveal=code.slice(code.indexOf('function revealCommandField('),code.indexOf('function doSessionReset('));
+new Function('document','S','CFG','post',reveal+code.slice(navStart,navEnd)+'return tryOkCodeNav();')({getElementById:()=>field},{okCodeTries:0,okCodeAt:0},{navtcode:'ZPM_MEASPOINT_COUNT',nativeKeys:true},(stage,detail)=>messages.push({stage,detail}));
+assert.equal(messages.find(m=>m.stage==='NATIVE_KEY').detail.value,'/nZPM_MEASPOINT_COUNT');
+console.log('SAP focus clearing the DOM value cannot erase the native transaction command.');

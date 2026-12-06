@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {applyReferencePhaseEstimates} from '../src/lib/offlineGrid.js';
+import {randomPhaseCompanion} from '../src/lib/erpPhaseEstimates.js';
+const base={key:'CUR_GAJPUR',hour:7,value:'100',anchorCol:48,phaseValues:{48:'100'}};
+const a=applyReferencePhaseEstimates([base],{random:()=>0})[0],b=applyReferencePhaseEstimates([base],{random:()=>.99})[0];
+assert.deepEqual(a.phaseValues,{46:'99',47:'99',48:'100'});assert.deepEqual(b.phaseValues,{46:'101',47:'101',48:'100'});
+assert.deepEqual(applyReferencePhaseEstimates([a],{random:()=>.99}),[a]);
+const observed=applyReferencePhaseEstimates([{...base,phaseValues:{46:'100',48:'100'}}],{random:()=>.99})[0];assert.equal(observed.phaseValues[46],'100');
+assert.equal(randomPhaseCompanion(400,'cur33',()=>.99),'399');assert.equal(randomPhaseCompanion(0,'cur33'),'0');
+assert.equal(randomPhaseCompanion(123,'volt132',()=>0),'124');assert.equal(randomPhaseCompanion(146,'volt132',()=>.99),'145');
+assert.equal(randomPhaseCompanion(100,'cur132',()=>0),'97');assert.equal(randomPhaseCompanion(100,'cur132',()=>.99),'103');
+const changed=applyReferencePhaseEstimates([{...a,value:'200'}],{random:()=>.99})[0];assert.equal(changed.phaseValues[46],'201');
+console.log('Random companions: both signs for either phase, limits, zero, observed values and repeat/save stability passed.');

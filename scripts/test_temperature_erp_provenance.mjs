@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {applyStationTemperatureEstimates} from '../src/config/erpStationRules.js';
+import {canonicalFromGridReadings} from '../src/lib/offlineGrid.js';
+import {expandCanonicalGrid} from '../src/lib/erpOcr.js';
+import {buildErpText,erpEstimateRemark} from '../src/lib/erpTemplate.js';
+const readings=applyStationTemperatureEstimates([{hour:13,key:'OIL_TF2',value:'52',status:'single',evidence:[{confidence:.95}]},{hour:13,key:'WIND_TF2',value:'',status:'range',suggested:'467',evidence:[{text:'467',confidence:.95}]}]);
+const canon=canonicalFromGridReadings(readings),grid=expandCanonicalGrid(canon,{observedPhases:true});
+assert.equal(grid[13].P27.v,'48');assert.equal(grid[13].P27.estimated,true);assert.equal(grid[13].P27.observed,false);
+assert.equal(grid[13].P27.temperatureEstimate.referenceKey,'OIL_TF2');
+const values=Object.fromEntries(Object.entries(grid).map(([h,row])=>[h,Object.fromEntries(Object.entries(row).map(([k,c])=>[k,c.v]))]));
+const reviewTxt=buildErpText('2026-10-12',values,{hours:[13],provenance:grid}).text;
+assert(reviewTxt.includes('Estimated from OIL_TF2=52C (-4C; station rule)'));
+const txt=buildErpText('2026-10-12',values,{hours:[13],sapLegacy:true,provenance:grid}).text;
+assert(txt.trimEnd().split(/\r?\n/).slice(1).every(line=>line.split('\t')[9]===''));
+assert(!txt.includes('467'));assert.equal(erpEstimateRemark({estimated:true,referencePhase:'B'}),'Estimated from B phase (+/-1)');
+const full=expandCanonicalGrid(canon);assert.equal(full[13].P27.temperatureEstimate.delta,-4);
+console.log('PASS:52→48 estimate survives local review; SAP Remarks stay blank; rejected467 never exported; phase provenance retained locally.');

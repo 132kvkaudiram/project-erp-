@@ -1,0 +1,609 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   GLOBAL APP STYLES
+   ============================================================ */
+:root {
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', 'Segoe UI', 'Noto Sans Devanagari', system-ui, sans-serif;
+  background:
+    radial-gradient(ellipse at 0% 0%, rgb(var(--brand-100, 255 239 224)) 0%, transparent 38%),
+    radial-gradient(ellipse at 100% 0%, rgb(var(--neutral-200, 230 227 222)) 0%, transparent 45%),
+    linear-gradient(180deg, rgb(var(--neutral-50, 252 251 250)) 0%, rgb(var(--neutral-100, 244 242 239)) 100%);
+  color: var(--app-ink, #221c16);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Numeric inputs look cleaner without the spinner buttons */
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+}
+
+/* ☰ hamburger dropdown entrance (owner request 20-Sep-2026) */
+@keyframes menu-pop {
+  from { opacity: 0; transform: translateY(-10px) scaleY(0.96); }
+  to   { opacity: 1; transform: translateY(0) scaleY(1); }
+}
+.menu-pop {
+  animation: menu-pop 0.18s ease-out;
+  transform-origin: top center;
+}
+
+/* Premium scrollbar */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--brand-600, 191 87 13));
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--brand-700, 156 66 8));
+  background-clip: content-box;
+}
+
+/* Reusable component classes */
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl font-semibold text-sm transition-all duration-200 shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply btn bg-gradient-to-br from-teal-600 to-teal-700 text-white hover:from-teal-600 hover:to-teal-800 shadow-premium border border-teal-600;
+  }
+  .btn-ghost {
+    @apply btn bg-white text-teal-800 border border-teal-200 hover:bg-teal-50;
+  }
+  .btn-danger {
+    @apply btn bg-gradient-to-br from-rose-500 to-rose-700 text-white hover:from-rose-600 hover:to-rose-800;
+  }
+  .card {
+    @apply bg-white rounded-2xl shadow-premium border border-slate-200;
+  }
+  .input {
+    @apply w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition;
+  }
+  .label {
+    @apply text-xs font-semibold text-slate-500 uppercase tracking-wide;
+  }
+  .pill {
+    @apply inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold;
+  }
+  .chip-teal {
+    @apply pill bg-teal-50 text-teal-800 border border-teal-200;
+  }
+  .chip-amber {
+    @apply pill bg-amber-50 text-amber-700 border border-amber-200;
+  }
+  .chip-rose {
+    @apply pill bg-rose-50 text-rose-700 border border-rose-200;
+  }
+  .chip-emerald {
+    @apply pill bg-emerald-50 text-emerald-700 border border-emerald-200;
+  }
+  .chip-slate {
+    @apply pill bg-slate-100 text-slate-700 border border-slate-200;
+  }
+  .kpi-card {
+    @apply card p-4 flex flex-col gap-1;
+  }
+  .input { font-variant-numeric: tabular-nums; }
+  .kpi-card { border-top: 3px solid rgb(var(--brand-300, 246 184 126)); }
+}
+
+@media screen {
+  .app-shell > header { border-bottom: 3px solid rgb(var(--brand-400, 237 146 71)); }
+  .card > h2, .card > h3 { letter-spacing: -.01em; }
+  button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid rgb(var(--brand-700, 156 66 8)); outline-offset: 3px; }
+  input[type=checkbox], input[type=radio] { accent-color: rgb(var(--brand-600, 191 87 13)); }
+}
+@media(prefers-reduced-motion:reduce){.menu-pop{animation:none}.btn{transition:none}}
+
+/* Glass belongs to decoration; reading inputs and all text remain unfiltered. */
+.app-shell > header { box-shadow: inset 0 1.5px 0 #ffffff88, 0 6px 20px #12223838; }
+.app-shell > header h1 { color: var(--glass-title, white); text-shadow: 0 1px 2px #0004; }
+.app-shell > header img { border-radius: 5px; }
+.app-shell > header img:only-child { filter: none; }
+.app-shell > header .bg-white:has(>img) {
+  background-image: linear-gradient(145deg,#ffffff,rgb(var(--logo-plate-tint, 227 237 245)));
+  box-shadow: inset 0 1px 2px #fff,0 3px 8px #0003;
+}
+.glass-kpi {
+  color: white; border: 1px solid #ffffff85; border-top-width: 1.5px;
+  background: var(--glass-kpi-0); text-shadow: 0 1px 2px #0004;
+  box-shadow: inset 0 1.5px 0 #ffffff65, inset 0 -1px 0 #00000020, 0 6px 16px #15283c33;
+}
+.glass-kpi[data-glass-kpi="1"] { background:var(--glass-kpi-1); }
+.glass-kpi[data-glass-kpi="2"] { background:var(--glass-kpi-2); }
+.glass-kpi[data-glass-kpi="3"] { background:var(--glass-kpi-3); }
+.glass-kpi[data-glass-kpi="4"] { background:var(--glass-kpi-4); }
+.glass-kpi[data-glass-kpi="5"] { background:var(--glass-kpi-5); }
+.glass-kpi[data-glass-kpi="6"] { background:var(--glass-kpi-6); }
+.glass-kpi[data-glass-kpi="7"] { background:var(--glass-kpi-7); }
+.glass-kpi[data-glass-kpi="8"] { background:var(--glass-kpi-8); }
+.glass-table-head { background:var(--glass-table); color:white; box-shadow: inset 0 1px 0 #ffffff45; }
+.glass-section { background:var(--glass-section-0) !important; color:white !important; box-shadow: inset 0 1px 0 #ffffff45; }
+.glass-section[data-glass-section="1"] { background:var(--glass-section-1) !important; }
+.glass-section[data-glass-section="2"] { background:var(--glass-section-2) !important; }
+.glass-section[data-glass-section="3"] { background:var(--glass-section-3) !important; }
+
+/* ============================================================
+   PRINT STYLES — Daily (Landscape A4) & Monthly (Portrait A4)
+   ------------------------------------------------------------
+   When body.print-daily  -> show only #print-root-daily
+   When body.print-monthly-> show only #print-root-monthly
+   Everything else is hidden, so no buttons / inputs / headers
+   leak into the printout.
+   ============================================================ */
+
+@media screen {
+  /* The dedicated print containers live off-screen so the React tree
+     stays mounted but invisible until the user actually prints. */
+  #print-root-daily,
+  #print-root-monthly {
+    position: absolute;
+    left: -99999px;
+    top: 0;
+    width: 297mm; /* A4 landscape width */
+  }
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 6mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-size: 9pt;
+  }
+
+  /* Hide the entire app shell for daily/monthly prints.
+     Exception: when body.print-tripping, #root must stay visible
+     so the TrippingReport's .print-only content can render. */
+  body:not(.print-tripping) #root,
+  body:not(.print-tripping) .app-shell {
+    display: none !important;
+  }
+
+  /* Always hide no-print elements regardless of print mode */
+  .no-print {
+    display: none !important;
+  }
+
+  /* For tripping print — show root, hide nav/footer/toolbar */
+  body.print-tripping .print-only {
+    display: block !important;
+  }
+  body.print-tripping #root {
+    display: block !important;
+  }
+  /* Daily/monthly portals stay mounted off-screen. Exclude them when the
+     tripping summary is selected, otherwise Android adds an unrelated page. */
+  body.print-tripping #print-portal {
+    display: none !important;
+  }
+
+  /* ── Supply Position receipt print ── */
+  body.print-supply #root {
+    display: block !important;
+  }
+  body.print-supply #supply-receipt {
+    display: block !important;
+    width: 72mm !important;
+    margin: 0 auto !important;
+  }
+  /* Hide everything else when printing receipt */
+  body.print-supply .card,
+  body.print-supply header,
+  body.print-supply footer,
+  body.print-supply nav,
+  body.print-supply .no-print {
+    display: none !important;
+  }
+  /* Show only the receipt */
+  body.print-supply main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  /* Show only the active print container */
+  #print-root-daily,
+  #print-root-monthly {
+    position: static !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    visibility: visible;
+  }
+
+  body.print-daily #print-root-monthly,
+  body.print-monthly #print-root-daily {
+    display: none !important;
+  }
+
+  /* Force colors & backgrounds to print */
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    page-break-after: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* ---- Header (compact, 2-column table layout) ---- */
+  .print-header {
+    border-bottom: 1.5pt solid rgb(var(--brand-600, 191 87 13));
+    padding-bottom: 3px;
+    margin-bottom: 4px;
+  }
+  .print-header table {
+    border-collapse: collapse;
+  }
+  .print-header td {
+    padding: 0;
+    border: none;
+  }
+  /* Daily branding stays in the print portal, so the native PrintManager
+     and browser print use the same letterhead and faint page watermark. */
+  .print-daily-letterhead {
+    display: grid;
+    grid-template-columns: 14mm minmax(0, 1fr);
+    align-items: center;
+    gap: 3mm;
+    padding: 1mm 0 1.5mm;
+  }
+  .print-daily-header-icon {
+    display: block;
+    width: 14mm;
+    height: 14mm;
+    object-fit: contain;
+  }
+  .print-daily-letterhead-text {
+    min-width: 0;
+  }
+  .print-daily-organization {
+    font-size: 6.5pt;
+    font-weight: 600;
+    line-height: 1.2;
+    color: rgb(var(--brand-700, 156 66 8));
+    margin-bottom: 1mm;
+  }
+  .print-daily-letterhead .print-title {
+    margin-bottom: 0.7mm;
+  }
+  .print-daily-letterhead .print-subtitle {
+    font-size: 7.5pt;
+  }
+  .print-daily-watermark {
+    position: fixed;
+    top: 25mm;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 171mm;
+    height: 171mm;
+    object-fit: contain;
+    opacity: 0.065;
+    mix-blend-mode: multiply;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .print-title {
+    font-size: 12pt;
+    font-weight: 800;
+    color: rgb(var(--brand-600, 191 87 13));
+    line-height: 1.15;
+  }
+  .print-subtitle {
+    font-size: 8.5pt;
+    color: rgb(var(--brand-700, 156 66 8));
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  .print-developer-bar {
+    text-align: center;
+    font-size: 8pt;
+    color: #ffffff !important;
+    background: rgb(var(--brand-700, 156 66 8)) !important;
+    padding: 2px 6px !important;
+    margin-top: 2px;
+    letter-spacing: 0.03em;
+  }
+  .print-developer-bar strong {
+    color: rgb(var(--brand-100, 255 239 224)) !important;
+    font-weight: 800;
+  }
+
+  /* ---- KPI strip — 6-column compact ---- */
+  .print-kpi-row {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 3px;
+    margin-bottom: 4px;
+  }
+  .print-totals-row {
+    grid-template-columns: repeat(3, 1fr);
+    margin-top: 4px;
+  }
+  /* Base KPI box */
+  .print-kpi {
+    border-width: 0.5pt;
+    border-style: solid;
+    padding: 2px 4px;
+    border-radius: 2px;
+    line-height: 1.1;
+  }
+  /* Teal tone — Station Import, 132KV In, 33KV In */
+  .print-kpi-teal {
+    background: rgb(var(--neutral-100, 244 242 239)) !important;
+    border-color: rgb(var(--brand-700, 156 66 8));
+  }
+  .print-kpi-teal .print-kpi-label { color: rgb(var(--brand-700, 156 66 8)); }
+  .print-kpi-teal .print-kpi-value { color: rgb(var(--brand-600, 191 87 13)); }
+  /* Amber tone — Station Export, 132KV Out, 33KV Out */
+  .print-kpi-amber {
+    background: rgb(var(--brand-50, 255 250 245)) !important;
+    border-color: rgb(var(--brand-700, 156 66 8));
+  }
+  .print-kpi-amber .print-kpi-label { color: rgb(var(--brand-800, 125 51 7)); }
+  .print-kpi-amber .print-kpi-value { color: rgb(var(--brand-800, 125 51 7)); }
+  /* Emerald tone — good/low losses */
+  .print-kpi-emerald {
+    background: #f0fdf4 !important;
+    border-color: #16a34a;
+  }
+  .print-kpi-emerald .print-kpi-label { color: #166534; }
+  .print-kpi-emerald .print-kpi-value { color: #14532d; }
+  /* Rose tone — high losses */
+  .print-kpi-rose {
+    background: #fff1f2 !important;
+    border-color: #e11d48;
+  }
+  .print-kpi-rose .print-kpi-label { color: #9f1239; }
+  .print-kpi-rose .print-kpi-value { color: #881337; }
+  /* Slate tone — neutral */
+  .print-kpi-slate {
+    background: rgb(var(--neutral-50, 252 251 250)) !important;
+    border-color: #94a3b8;
+  }
+  .print-kpi-slate .print-kpi-label { color: rgb(var(--neutral-600, 87 81 74)); }
+  .print-kpi-slate .print-kpi-value { color: #1e293b; }
+
+  .print-kpi-label {
+    font-size: 6.5pt;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    font-weight: 600;
+  }
+  .print-kpi-value {
+    font-size: 10pt;
+    font-weight: 800;
+  }
+
+  /* ---- Table — 9 columns, compact rows to fit single A4 landscape page ---- */
+  .print-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 7pt;
+    table-layout: fixed;
+  }
+  .print-table th,
+  .print-table td {
+    border: 0.5pt solid rgb(var(--brand-700, 156 66 8));
+    padding: 1px 3px;
+    vertical-align: middle;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.1;
+  }
+  .print-table thead th {
+    background: rgb(var(--brand-700, 156 66 8)) !important;
+    color: #ffffff !important;
+    font-weight: 700;
+    text-align: center;
+    font-size: 6.5pt;
+    padding: 2px 3px;
+    line-height: 1.15;
+  }
+  .print-table tbody tr:nth-child(even) td {
+    background: rgb(var(--neutral-100, 244 242 239)) !important;
+  }
+
+  /* Reference meter rows — greyed out, no calc values shown */
+  .print-reference-row td {
+    background: rgb(var(--neutral-100, 244 242 239)) !important;
+    color: #94a3b8 !important;
+    font-style: italic;
+  }
+
+  /* Transformer subtotal cells (in the new Tr. Subtotal column) — teal background */
+  .print-subtotal-cell {
+    background: rgb(var(--brand-700, 156 66 8)) !important;
+    color: #ffffff !important;
+    font-weight: 800;
+  }
+  .print-subtotal-cell strong {
+    color: #ffffff !important;
+  }
+
+  .print-section-bar {
+    background: rgb(var(--brand-700, 156 66 8)) !important;
+    color: #ffffff !important;
+    font-weight: 700;
+    padding: 1.5px 6px !important;
+    border: 0.5pt solid rgb(var(--brand-700, 156 66 8));
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    font-size: 6.5pt;
+  }
+  /* Section headings must win over the even-row zebra background. */
+  #print-root-daily .print-table tbody tr td.print-section-bar {
+    background: rgb(var(--brand-700, 156 66 8)) !important;
+    color: #ffffff !important;
+  }
+
+  /* ---- Remarks (compact, hidden if empty) ---- */
+  .print-remarks {
+    border: 0.5pt solid rgb(var(--brand-700, 156 66 8));
+    padding: 3px 6px;
+    background: rgb(var(--neutral-100, 244 242 239)) !important;
+    border-radius: 2px;
+    font-size: 8pt;
+    margin-top: 4px;
+  }
+
+  /* ---- Signatures — side-by-side, compact to fit single A4 page ---- */
+  .print-sign-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8mm;
+    margin-top: 4mm;
+  }
+  .print-sign-box {
+    border: 0.6pt solid rgb(var(--brand-700, 156 66 8));
+    border-radius: 3px;
+    padding: 7mm 6mm 2mm;
+    text-align: center;
+    background: #ffffff !important;
+    position: relative;
+    min-height: 18mm;
+  }
+  .print-sign-box::before {
+    content: '';
+    position: absolute;
+    top: 2mm;
+    left: 6mm;
+    right: 6mm;
+    height: 9mm;
+    border: 0.4pt dashed #94a3b8;
+    border-radius: 3px;
+  }
+  .print-sign-label {
+    margin-top: 3mm;
+    font-weight: 700;
+    color: rgb(var(--brand-600, 191 87 13));
+    font-size: 8.5pt;
+  }
+  .print-sign-sub {
+    color: rgb(var(--brand-700, 156 66 8));
+    font-size: 7pt;
+  }
+
+  .print-footer {
+    margin-top: 3px;
+    border-top: 0.5pt solid rgb(var(--brand-700, 156 66 8));
+    padding-top: 2px;
+    font-size: 7pt;
+    color: rgb(var(--neutral-600, 87 81 74));
+    text-align: center;
+  }
+}
+
+/* Export/Print follows the same glass design, with opaque, legible table cells. */
+@media print {
+  .print-header { background:var(--app-header-gradient) !important; border-radius:2.2mm; border: .25mm solid #ffffff90; border-bottom:none; padding:0 2mm 1mm; box-shadow:inset 0 .4mm 0 #ffffff75, 0 .6mm 1.4mm #1b2d4238; }
+  .print-header .print-title { color:white; text-shadow:0 .2mm .4mm #0004; }
+  .print-header .print-daily-letterhead .print-title { color:var(--glass-title,white); }
+  .print-header .print-subtitle,.print-header .print-daily-organization { color:white; }
+  .print-daily-header-icon { padding:1mm; box-sizing:border-box; border-radius:1.8mm; border:.2mm solid #ffffff; background:linear-gradient(135deg,white,rgb(var(--logo-plate-tint, 227 237 245))); box-shadow:inset 0 .2mm .4mm #fff, 0 .5mm 1.2mm #0004; }
+  .print-kpi-row > .print-kpi { border: .25mm solid #ffffff95; border-radius:1.3mm; background:var(--glass-kpi-0) !important; box-shadow:inset 0 .35mm 0 #ffffff65, 0 .45mm .9mm #1c2f422e; }
+  .print-kpi-row > .print-kpi :is(.print-kpi-label,.print-kpi-value) { color:white; text-shadow:0 .15mm .3mm #0004; }
+  .print-kpi-row > .print-kpi:nth-child(2) { background:var(--glass-kpi-1) !important; }
+  .print-kpi-row > .print-kpi:nth-child(3) { background:var(--glass-kpi-2) !important; }
+  .print-kpi-row > .print-kpi:nth-child(4) { background:var(--glass-kpi-3) !important; }
+  .print-kpi-row > .print-kpi:nth-child(5) { background:var(--glass-kpi-4) !important; }
+  .print-kpi-row > .print-kpi:nth-child(6) { background:var(--glass-kpi-5) !important; }
+  .print-totals-row > .print-kpi:nth-child(1) { background:var(--glass-kpi-6) !important; }
+  .print-totals-row > .print-kpi:nth-child(2) { background:var(--glass-kpi-7) !important; }
+  .print-totals-row > .print-kpi:nth-child(3) { background:var(--glass-kpi-8) !important; }
+  .print-table thead th { background:var(--glass-table) !important; box-shadow:inset 0 .25mm 0 #ffffff55; }
+  .print-table tbody tr:nth-child(even) td { background:var(--glass-stripe) !important; }
+  :is(#print-root-daily,#print-root-monthly) .print-table tbody tr td.print-section-bar { background:var(--glass-section-0) !important; color:white !important; box-shadow:inset 0 .25mm 0 #ffffff50; }
+  :is(#print-root-daily,#print-root-monthly) .print-table tbody tr td.print-section-bar[data-glass-section="1"] { background:var(--glass-section-1) !important; }
+  :is(#print-root-daily,#print-root-monthly) .print-table tbody tr td.print-section-bar[data-glass-section="2"] { background:var(--glass-section-2) !important; }
+  :is(#print-root-daily,#print-root-monthly) .print-table tbody tr td.print-section-bar[data-glass-section="3"] { background:var(--glass-section-3) !important; }
+  .print-table tbody tr td.print-subtotal-cell { background:var(--glass-subtotal) !important; border: .4mm solid #f0b056; box-shadow:inset 0 .3mm 0 #ffffff55; }
+  .print-sign-box { background:linear-gradient(180deg,#ffffff 0%,var(--glass-stripe,#fff5eb) 100%) !important; box-shadow:inset 0 .3mm 0 #ffffff, 0 .3mm .7mm #1c2f4218; }
+}
+@media print {
+  .glass-print-letterhead { position:relative; background:var(--app-header-gradient); padding:3mm 3mm 3mm 21mm !important; border:.25mm solid #ffffff90 !important; border-radius:2.2mm; box-shadow:inset 0 .4mm 0 #ffffff75, 0 .6mm 1.4mm #1b2d4238; }
+  .glass-print-letterhead > div { color:white !important; text-shadow:0 .15mm .3mm #0004; }
+  .glass-print-logo { position:absolute; left:3mm; top:50%; transform:translateY(-50%); width:15mm; height:15mm; object-fit:contain; padding:1mm; border:.2mm solid #ffffff; background:linear-gradient(135deg,white,rgb(var(--logo-plate-tint, 227 237 245))); border-radius:2mm; box-shadow:inset 0 .2mm .4mm #fff, 0 .5mm 1.2mm #0004; }
+}
+
+.energy-dir-import { color:#1b5e32 !important; background:#d6f5e0 !important; border-color:#8ed4a5 !important; }
+.energy-dir-export { color:#9c3216 !important; background:#ffe2d4 !important; border-color:#f0b298 !important; }
+.energy-received { color:#1b5e32 !important; }
+.energy-sent { color:#9c3216 !important; }
+/* One uninterrupted glossy header; individual text lines have no plates. */
+.app-shell > header h1 { background:none; border:0; box-shadow:none; padding:0; }
+.app-shell > header .bg-white:has(>img) { border:1.5px solid #fff; background-image:linear-gradient(145deg,#ffffff,rgb(var(--logo-plate-tint, 238 234 227))); }
+@media print {
+  .print-table :is(.energy-dir-import,.energy-dir-export) { display:inline-block; border-radius:2mm; padding:0 1.2mm; font-weight:700; }
+  .print-daily-letterhead .print-title { padding:0; background:none; border:0; box-shadow:none; }
+  .print-header td:last-child { padding:1mm 2mm; background:none; border:0; box-shadow:none; text-align:center !important; }
+}
+@media print { .glass-print-letterhead > div { border:0; background:none; box-shadow:none; } }
+
+/* Monthly tripping prints use one portrait A4; other reports stay landscape. */
+@page trippingReport { size: A4 portrait; margin: 8mm; }
+@media print {
+ body.print-tripping { page: trippingReport; }
+ .tripping-print-sheet { width: 194mm; max-width: 100%; font-size: 8pt; line-height: 1.2; break-inside: avoid; }
+ .tripping-print-sheet table { break-inside: avoid; }
+ .tripping-print-watermark { position:absolute; top:30mm; left:8mm; width:178mm; height:235mm; object-fit:contain; opacity:.065; z-index:3; pointer-events:none; mix-blend-mode:multiply; }
+}
+
+/* v1.3.90: readable, separated AppSavy actions; reports stay unchanged. */
+@media screen {
+  button[data-touch-action] {
+    min-height: 46px; min-width: 46px;
+    padding: 10px 12px; font-size: 14px; line-height: 1.35;
+    border-radius: 10px; touch-action: manipulation;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+}
+@media screen and (max-width: 640px) {
+  .btn, .btn-primary, .btn-ghost, .btn-danger {
+    min-height: 48px; padding: 10px 14px;
+    font-size: 15px; line-height: 1.35; touch-action: manipulation;
+  }
+}
+/* The camera can close after the grid opens. Let the DOM own the lock so
+   closing overlapping overlays in either order restores normal page swipes. */
+body:has([data-hd-camera], [data-erp-grid-align], [data-image-zoom-viewer]) {
+  overflow: hidden;
+}
