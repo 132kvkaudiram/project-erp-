@@ -11,6 +11,7 @@ import OcrEvidencePreview from './OcrEvidencePreview.jsx';
 import React,{useState,useRef,useEffect} from 'react';
 import ImageCropModal from './ImageCropModal.jsx';
 import ErpGridAlignModal from './ErpGridAlignModal.jsx';
+import {assessErpShift} from '../lib/erpShiftGate.js';
 import {assessGridReview} from '../lib/erpGridReview.js';
 import {resizeImageToBase64,getOcrProvider,setOcrProvider} from '../lib/ocr.js';
 import {dailyMissingPreviousKeys,withDailyOcrSelection} from '../lib/meterReadingRules.js';
@@ -202,6 +203,7 @@ export default function OfflineOcrPanel({mode,feeders=[],selectedHours,selectedD
   if(resultDate!==readingDate){setError('इस scan की तारीख '+resultDate+' है। पहले वही तारीख चुनें।');return}
 
   if(mode==='daily'){const readings={__warnings:['Grid: सभी भरे अंक operator ने फोटो से जाँचे हैं।'],__source:cloud?`${result.provider||provider}-grid`:'offline'};for(const c of result.readings){if(c.field==='diff'||!/^\d+(\.\d+)?$/.test(c.value))continue;(readings[c.key]||={prev:null,curr:null})[c.field]=Number(c.value)}const ok=window.dispatchEvent(new CustomEvent('kauriram-offline-daily-reviewed',{cancelable:true,detail:{readings,imageUrl:cal?.uri,dateIso:readingDate}}));if(ok)setProgress('जाँची readings का Daily Energy preview खुल गया है।');else setError('Daily Energy और फोटो की reading तारीख समान करें।');return;}
+  const shiftGate=assessErpShift(result.readings);
   if(result.readings.some(c=>c.value!==''&&!(/^(MVA|LOAD)_TF[12]$/.test(c.key)?/^\d+(?:\.\d+)?$/:/^\d+$/).test(c.value))){
    setError('MW और MVA दशमलव में भर सकते हैं। Amp, kV और तापमान पूरे अंकों में रखें।');return;
   }
@@ -209,7 +211,7 @@ export default function OfflineOcrPanel({mode,feeders=[],selectedHours,selectedD
    setError('63 और 40 MVA ट्रांसफॉर्मरों के जिन MW का अनुपात असामान्य है, उनके बॉक्स में अंक सही करें या हर बॉक्स का स्वीकारें बटन दबाएँ।');return;
   }
   const grid=canonicalFromGridReadings(result.readings);
-  const stats={...(cloud?{models:result.models,completedPages:result.completedPages,totalMs:result.totalMs,partial:result.partial}:{networkRequests:0}),phaseMode:result.phaseMode,operatorApprovedCount:result.readings.filter(c=>c.operatorApproval).length,estimatedPhaseCount:result.readings.reduce((n,c)=>n+(c.estimatedCols?.length||0),0),transformerChecks:powerChecks};
+  const stats={...(cloud?{models:result.models,completedPages:result.completedPages,totalMs:result.totalMs,partial:result.partial}:{networkRequests:0}),phaseMode:result.phaseMode,operatorApprovedCount:result.readings.filter(c=>c.operatorApproval).length,estimatedPhaseCount:result.readings.reduce((n,c)=>n+(c.estimatedCols?.length||0),0),transformerChecks:powerChecks,shiftGate};
   const accepted=window.dispatchEvent(new CustomEvent('kauriram-grid-erp-reviewed',{cancelable:true,detail:{canonical:grid,observedPhases:true,hours:result.hours,dateIso:readingDate,source:cloud?`${result.provider}-grid-reviewed`:'offline-reviewed',stats}}));if(accepted)setProgress('जाँची हुई readings ERP टेबल में जुड़ गई हैं।');else setError('पहले ERP की तारीख और grid की reading तारीख समान करें, फिर जोड़ें।');
  };
  return <section data-offline-ocr={mode} className="no-print rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 my-3">
@@ -260,6 +262,7 @@ export default function OfflineOcrPanel({mode,feeders=[],selectedHours,selectedD
    <h3 data-workflow-step="ocr-result" className="font-semibold text-sm mt-3">OCR परिणाम · जाँचकर टेबल में भरें</h3>
    <p className="text-xs mt-2 font-medium">Scan: {result.readingDate||readingDate}{mode==='erp'&&<> · {(result.hours||[]).map(h=>`${String(h).padStart(2,'0')}:00`).join(', ')}</>}</p>
    {result.models?.length>0&&<InfoDisclosure label="इस scan का AI विवरण">पढ़ने वाला: {result.models.join(' · ')}{result.totalMs>0&&(' · OCR '+Math.round(result.totalMs/1000)+' सेकंड')}{result.providerMs>0&&(' · AI जवाब '+Math.round(result.providerMs/1000)+' सेकंड')}</InfoDisclosure>}
+   {mode==='erp'&&result.shiftGate&&(result.shiftGate.errors.length+result.shiftGate.warnings.length>0)&&<details className="text-xs mt-2"><summary>OCR के समय कॉलम जाँच की सूचनाएँ</summary><ul>{[...result.shiftGate.errors,...result.shiftGate.warnings].map(issue=><li key={issue.id}>{issue.reason}</li>)}</ul></details>}
    {result.coverage&&<div data-ocr-coverage className="text-xs mt-2 rounded border p-2 bg-slate-50">
     <p>फोटो बॉक्स: {result.coverage.respondedBoxes}/{result.coverage.requestedBoxes} के जवाब मिले। {result.coverage.unattemptedBoxes>0&&`${result.coverage.unattemptedBoxes} की पढ़ाई बाकी। `}{result.coverage.missingResponseBoxes>0&&`${result.coverage.missingResponseBoxes} के जवाब छूटे। `}{result.coverage.unreadBoxes>0&&`${result.coverage.unreadBoxes} में अंक स्पष्ट नहीं मिले। `}{result.coverage.formatIssueBoxes>0&&`${result.coverage.formatIssueBoxes} के जवाब का स्वरूप गलत है।`}</p>
     <p>अभी {result.readings.filter(r=>r.value==='').length} readings जाँचनी हैं।{result.coverage.recoveryPages>0&&` छूटे बॉक्स अपने-आप ${result.coverage.recoveryPages} छोटे भाग में दोबारा पढ़े; ${result.coverage.recoveredBoxes} जवाब मिले।`}</p>

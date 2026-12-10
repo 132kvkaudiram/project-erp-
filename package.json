@@ -1,7 +1,7 @@
 {
   "name": "substation-energy-log",
   "private": true,
-  "version": "1.4.14",
+  "version": "1.4.15",
   "type": "module",
   "scripts": {
     "postinstall": "node scripts/patch_capgo_android.mjs",

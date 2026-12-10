@@ -11,6 +11,9 @@ assert.equal(ufrFeederWarnings([...all, event('gajpur', '18:10')])[0].missing.le
 assert.deepEqual(ufrFeederWarnings([event('bansgaon_tehsil'), event('Bansgaon Ist'), event('UNVAL'), event('Gaipur')]), []);
 assert.equal(ufrFeederWarnings([event('unwal', '17:40', { faultType: 'sd', remark: 'UFR testing' })]).length, 0);
 assert.equal(ufrFeederWarnings([event('unwal', '?')]).length, 1);
+assert.match(ufrFeederWarnings([event('unwal', '')])[0].message, /समय भरें/);
+assert.match(ufrFeederWarnings([event('unwal', '?')])[0].message, /अस्पष्ट/);
+assert.equal(ufrFeederWarnings([event('unwal', ''), event('gajpur', '?')]).length, 2);
 assert.equal(ufrFeederWarnings([...all.map(e => ({ ...e, date: '12-10-2026' })), event('unwal', '17:40', { date: '13-10-2026' })]).length, 1);
 assert.deepEqual(ufrFeederWarnings(all.flatMap(e => [e, e])), []);
 console.log('PASS UFR per-start/date feeder check, aliases, distinct restoration times, duplicates, ambiguous time, no S/D change and no fabricated events.');

@@ -1,4 +1,3 @@
-import {reviewStationReadings,applyStationTemperatureEstimates} from '../config/erpStationRules.js';
 import {compactErpPrompt} from './ocrCompactPrompts.js';
 import {holdUnconfirmedNumericZeros} from './numericZeroReview.js';
 import {phaseEstimateTolerance,randomPhaseCompanion} from './erpPhaseEstimates.js';
@@ -89,6 +88,7 @@ import {
 } from './ocr.js';
 import {readLegacyPhotoPower} from './erpPowerText.js';
 import {transformerPowerReviewLimit} from './transformerPower.js';
+import {applyErpValueGate,erpValueGateWarnings,assessErpShift} from './erpShiftGate.js';
 import {openRouterVision} from './alternativeOcr.js';
 import {cloudVision} from './cloudVision.js';
 /* ★ T102 (13-Oct-2026, owner idea "photo सुपाबेस पर, जैमिनी वहाँ से"):
@@ -98,7 +98,7 @@ import {cloudVision} from './cloudVision.js';
 import { getRelayMode, relayGeminiText } from './relayOcr.js';
 import {
   erpValueInRange, hourLabel,
-  ERP_CANONICAL_READINGS, ERP_CONSTANT_DEFAULTS,
+  ERP_CANONICAL_READINGS, ERP_CANONICAL_BY_KEY, ERP_CONSTANT_DEFAULTS,
   erpLoadTempSwapIssues,
   erpZeroMarker, spreadPhaseVoltages, spreadPhaseValue,
   expectedTempDiff, variedTempDiff, implausibleErpTemp, tempGapOk,
@@ -230,7 +230,7 @@ export function normalizeSheetDate(raw) {
   return null;
 }
 
-export function extractErpGrid(parsed) {
+export function extractErpGrid(parsed,{inspectRaw=false}={}) {
   if (!parsed || typeof parsed !== 'object') return null;
   let src = parsed;
   if (parsed.grid && typeof parsed.grid === 'object') src = parsed.grid;
@@ -265,6 +265,7 @@ export function extractErpGrid(parsed) {
   const canonKeys = new Set(ERP_CANONICAL_READINGS.map(r => r.key));
 
   const grid = {};
+  const rawReadings = new Map();
   const zeroMarkers = {};
   let filled = 0;
   let wordZeros = 0; /* ★ TIER69: B/D, S/D, TRIP → 0 की गिनती */
@@ -275,6 +276,11 @@ export function extractErpGrid(parsed) {
     const row = grid[h] || (grid[h] = {});
     for (const [rk, v] of Object.entries(cells)) {
       const key = String(rk).trim().toUpperCase();
+      // Save the literal before decimal/rating checks, zero conversion and all
+      // generated values. MVA is measured only for review, with no SAP point.
+      if ((canonKeys.has(key) || /^MVA_TF[12]$/.test(key)) && (typeof v==='number'||typeof v==='string') && String(v).trim()) {
+        rawReadings.set(`${h}:${key}`,{hour:h,key,rawOcrValue:String(v)});
+      }
       if (!canonKeys.has(key)) continue; // ignore stray/P keys
       const n = transformerPowerReviewLimit(key) === null ? normVal(v) : readLegacyPhotoPower(key, v);
       if (n !== null) { row[key] = n; filled++; }
@@ -285,8 +291,10 @@ export function extractErpGrid(parsed) {
       }
     }
   }
-  if (!filled) return sheetDate ? { grid: {}, sheetDate, wordZeros, zeroMarkers } : null;
-  return { grid, ...(sheetDate ? { sheetDate } : {}), wordZeros, zeroMarkers };
+  const observations=[...rawReadings.values()];
+  const hasLiteralNumber=observations.some(c=>/^-?[0-9०-९]+(?:[.,][0-9०-९]+)*$/.test(c.rawOcrValue.trim()));
+  if (!filled) return sheetDate||inspectRaw&&hasLiteralNumber ? { grid: {}, ...(sheetDate?{sheetDate}:{}), wordZeros, zeroMarkers, rawReadings:observations } : null;
+  return { grid, ...(sheetDate ? { sheetDate } : {}), wordZeros, zeroMarkers, rawReadings:observations };
 }
 
 /**
@@ -1171,17 +1179,33 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
   }
   if(getOcrProvider()==='offline')throw Error('Offline OCR के बॉक्स पढ़ें और फोटो से जाँचकर ERP टेबल में जोड़ें।');
   if(['gemini','openrouter','groq','tokenharbor','euron','coarena'].includes(getOcrProvider())) {
-    const all={},models=new Set();let date;
+    const all={},models=new Set(),observations=[],rawGrid={},zeroMarkers={};let date;const gateWarnings=[];
     const chunks=chunkHours(hours);
+    const directFields=[...ERP_CANONICAL_READINGS,ERP_CANONICAL_BY_KEY.MVA_TF1,ERP_CANONICAL_BY_KEY.MVA_TF2];
     for(let i=0;i<chunks.length;i++){
-      const r=await cloudVision(base64jpeg,{provider:getOcrProvider(),prompt:compactErpPrompt(chunks[i],ERP_CANONICAL_READINGS),extract:extractErpGrid,maxTokens:16384,signal:opts.signal,timeoutMs:90000});
+      const r=await cloudVision(base64jpeg,{provider:getOcrProvider(),prompt:compactErpPrompt(chunks[i],directFields),extract:parsed=>extractErpGrid(parsed,{inspectRaw:true}),maxTokens:16384,signal:opts.signal,timeoutMs:90000});
       models.add(r.__model);if(r.sheetDate)date=r.sheetDate;
-      for(const h of chunks[i]){if(!r.grid[h])continue;const checked=applyStationTemperatureEstimates(reviewStationReadings(ERP_CANONICAL_READINGS.map(def=>({hour:h,key:def.key,value:r.grid[h][def.key]===null||r.grid[h][def.key]===undefined?'':String(r.grid[h][def.key]),status:'single'}))));all[h]=Object.fromEntries(checked.filter(c=>c.value!=='').map(c=>{const marker=r.zeroMarkers?.[h]?.[c.key]||r.zeroMarkers?.[String(h)]?.[c.key];return [c.key,{v:c.value,s:c.temperatureEstimate?'estimated':'single',temperatureEstimate:c.temperatureEstimate,...(marker&&Number(c.value)===0?{zeroMarker:marker}:{})}]}));}
+      observations.push(...(r.rawReadings||[]).filter(row=>chunks[i].includes(row.hour)));
+      for(const h of chunks[i]){
+        if(!r.grid[h])continue;
+        rawGrid[h]=r.grid[h];zeroMarkers[h]=r.zeroMarkers?.[h]||{};
+        if(!r.rawReadings)observations.push(...Object.entries(rawGrid[h]).map(([key,value])=>({hour:h,key,rawOcrValue:String(value)})));
+      }
       opts.onProgress?.({chunkIndex:i+1,chunkCount:chunks.length,hours:chunks[i],readersOk:1,racerLabel:r.__model});
+    }
+    console.debug('[erp-ocr] shift assessment canonical keys:',[...new Set(observations.map(c=>c.key))]);
+    const shiftGate=assessErpShift(observations);
+    for(const [hour,row] of Object.entries(rawGrid)){
+      const h=Number(hour);
+      const candidates=ERP_CANONICAL_READINGS.map(def=>({hour:h,key:def.key,value:row[def.key]===null||row[def.key]===undefined?'':String(row[def.key]),status:'single'}));
+      const gated=applyErpValueGate(candidates);
+      const warning=erpValueGateWarnings(gated.issues);
+      if(warning.length)gateWarnings.push(...warning);
+      all[h]=Object.fromEntries(gated.readings.filter(c=>c.value!=='').map(c=>{const marker=zeroMarkers[h]?.[c.key];return [c.key,{v:c.value,s:c.temperatureEstimate?'estimated':c.status||'single',temperatureEstimate:c.temperatureEstimate,...(marker&&Number(c.value)===0?{zeroMarker:marker}:{}),...(c.suggested!==undefined&&c.suggested!==''?{suggested:String(c.suggested)}:{})}]}));
     }
     const expanded=expandCanonicalGrid(all,{referencePhase:'Y'}),held=holdUnconfirmedNumericZeros(expanded);
     const zeroWarnings=held.held?[`${held.held} AI reading में 0 को मूल फोटो से जाँचना है (हस्तलिखित 8, 0 जैसा दिख सकता है)। ऐसे खाने खाली रखे हैं और पुष्टि/सुधार तक SAP फ़ाइल में नहीं जाएँगे।`]:[];
-    return {grid:held.grid,hours,...(date?{__sheetDate:date}:{}),__warnings:['Cloud single reader — फोटो से readings जाँचें।',...zeroWarnings],__stats:{source:getOcrProvider(),readersOk:1,racers:1,slots:hours.length,chunkCount:chunks.length,mode:'selected',numericZerosHeld:held.held,readers:[{id:getOcrProvider(),label:[...models].join(', '),provider:getOcrProvider(),okChunks:chunks.length,totalChunks:chunks.length}],models:[...models]}};
+    return {grid:held.grid,hours,__shiftReadings:observations,...(date?{__sheetDate:date}:{}),__warnings:['Cloud single reader — फोटो से readings जाँचें।',...gateWarnings,...[...shiftGate.errors,...shiftGate.warnings].map(i=>i.reason),...zeroWarnings],__stats:{source:getOcrProvider(),readersOk:1,racers:1,slots:hours.length,chunkCount:chunks.length,mode:'selected',numericZerosHeld:held.held,reviewIssues:gateWarnings.length,shiftGate,readers:[{id:getOcrProvider(),label:[...models].join(', '),provider:getOcrProvider(),okChunks:chunks.length,totalChunks:chunks.length}],models:[...models]}};
   }
 
   /* ★ TIER57 DIVIDE (owner plan, 23-Sep-2026): instead of racing
@@ -1328,6 +1352,11 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
   /* merged values: hour -> key -> [v, v, …] (one per reader) */
   const collected = {};
   for (const h of hours) collected[h] = {};
+  const shiftReadings=[];
+  const collectShiftReadings=(result,chunk)=>{
+    const observed=result.rawReadings||chunk.flatMap(h=>Object.entries(result.grid?.[h]||{}).map(([key,value])=>({hour:h,key,rawOcrValue:value})));
+    shiftReadings.push(...observed.filter(c=>chunk.includes(c.hour)));
+  };
   const explicitZeroMarkers = {};
   const collectZeroMarkers = markers => {
     for (const [hour,row] of Object.entries(markers||{})) for (const [key,marker] of Object.entries(row||{}))
@@ -1398,6 +1427,7 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
           rs.readChunks.push({ first: chunk[0], last: chunk[chunk.length - 1] });
           voteSheetDate(v.sheetDate);
           collectZeroMarkers(v.zeroMarkers);
+          collectShiftReadings(v,chunk);
           totalWordZeros += v.wordZeros || 0; /* ★ TIER69 */
           let seen = 0;
           for (const h of chunk) {
@@ -1467,6 +1497,7 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
         rs.crossChunks++;
         voteSheetDate(v.sheetDate);
         collectZeroMarkers(v.zeroMarkers);
+        collectShiftReadings(v,chunk);
         let seen = 0;
         for (const h of chunk) {
           const row = v.grid[h];
@@ -1510,6 +1541,7 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
         const grid = res.value.v.grid;
         voteSheetDate(res.value.v.sheetDate);
         collectZeroMarkers(res.value.v.zeroMarkers);
+        collectShiftReadings(res.value.v,chunk);
         totalWordZeros += res.value.v.wordZeros || 0; /* ★ TIER69 */
         rs.okChunks++;
         if(res.value.v.__model)rs.actualModel=res.value.v.__model;
@@ -1575,6 +1607,7 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
         for (const [k, v] of Object.entries(row)) {
           if (v === null || v === undefined) continue;
           (collected[h][k] || (collected[h][k] = [])).push(v);
+          shiftReadings.push({hour:h,key:k,rawOcrValue:v});
           seen++;
         }
       }
@@ -1583,6 +1616,10 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
       console.warn(`[erp-ocr] strip-scan abstained: ${stripReport.abstainReason || 'no grid'}${stripReport.failed?.length ? ' · failed: ' + stripReport.failed.join(' | ') : ''}`);
     }
   }
+
+  // Inspect the collected photo evidence before the legacy reconciliation,
+  // range checks and generated companion phases can obscure a column shift.
+  const shiftGate=assessErpShift(shiftReadings);
 
   /* |TIER63 DCV repair: form par 110V battery-pack ka
      TOTAL (~110-130V) kabhi-kabhi DCV column me hi likha jata hai /
@@ -1604,7 +1641,7 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
 
   /* ── merge: vote every cell ─────────────────────────────── */
   const canonGrid = {};
-  const warnings = [];
+  const warnings = [...shiftGate.errors,...shiftGate.warnings].map(issue=>issue.reason);
   let okCells = 0, voteCells = 0, conflictCells = 0, singleCells = 0, warnCells = 0;
 
   for (const h of hours) {
@@ -1798,6 +1835,7 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
      + out.__sheetDate में जाती है। */
 
   const stats = {
+    shiftGate,
     ok: okCells, vote: voteCells, conflict: conflictCells, single: singleCells, numericZerosHeld,
     warn: warnCells, temp: tempViolations.length + trendNotes.length + swapIssues.length, const: constCells,
     readersOk: readersOkCount,
@@ -1852,7 +1890,7 @@ export async function ocrErpLogSheet(base64jpeg, opts = {}) {
   };
   console.log('[erp-ocr] merge:', JSON.stringify({ ok: okCells, vote: voteCells, conflict: conflictCells, single: singleCells, warn: warnCells, temp: tempViolations.length, swap: swapIssues.length, readersOk: `${readersOkCount}/${activeRacers.length}`, sheetDate, strip: stripReport ? `${stripReport.blocksScanned}/${stripReport.blocks} blocks` : 'off', ms: stats.totalMs }));
 
-  const out = { grid, hours, __warnings: warnings, __stats: stats };
+  const out = { grid, hours, __warnings: warnings, __stats: stats, __shiftReadings: shiftReadings };
   if (sheetDate) out.__sheetDate = sheetDate;
   return out;
 }

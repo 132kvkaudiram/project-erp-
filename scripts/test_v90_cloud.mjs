@@ -19,7 +19,11 @@ const make=(mergeRecord)=>{const local=memory(),state=memory();return {local,sta
 const date='12-10-2026',base={date,rows:{a:{curr:'10'},b:{curr:'20'}},savedAt:'2026-10-12T10:00:00Z'};
 remote.set(date,{station_id:'station',log_date:date,payload:copy(base),updated_at:base.savedAt});
 const a=make(),b=make();await a.api.pull(copy(remote.get(date)));await b.api.pull(copy(remote.get(date)));
+const staleBulkRow=copy(remote.get(date));
 let av=await a.local.getItem(date);av.rows.a.curr='11';av.savedAt='2026-10-12T11:00:00Z';await a.local.setItem(date,av);assert((await a.api.push(av)).ok);
+assert.equal((await a.api.pull(staleBulkRow)).count,0,'A bulk-read row captured before a successful push must not re-enter as a newer cloud edit.');
+assert.equal((await a.local.getItem(date)).rows.a.curr,'11');
+assert.equal((await a.state.getItem(`base:test:station:${date}`)).stamp,remote.get(date).updated_at);
 let bv=await b.local.getItem(date);bv.rows.b.curr='21';bv.savedAt='2026-10-12T11:00:00Z';await b.local.setItem(date,bv);assert((await b.api.push(bv)).ok);
 assert.deepEqual(remote.get(date).payload.rows,{a:{curr:'11'},b:{curr:'21'}});
 await a.api.pull(copy(remote.get(date)));await b.api.pull(copy(remote.get(date)));

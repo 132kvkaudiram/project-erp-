@@ -1,10 +1,28 @@
 // Quarter turns use CPU pixels: some Android WebViews lose a large GPU canvas
 // after drawImage + rotation, returning transparent pixels without an error.
-export function assertPhotoPixels(data){
+function photoEvidence(data,maxSamples=2048){
  let visible=0,light=0,count=0;
- const step=Math.max(1,Math.floor(data.length/4/2048));
+ const step=Math.max(1,Math.floor(data.length/4/maxSamples));
  for(let p=0;p<data.length/4;p+=step){const i=p*4;count++;if(data[i+3]>200){visible++;if(Math.max(data[i],data[i+1],data[i+2])>24)light++;}}
+ return {visible,light,count};
+}
+function assertEvidence({visible,light,count}){
  if(!count||visible/count<.5||light/count<.005)throw Error('फोटो की पिक्सेल कॉपी खाली या काली है। फोटो फिर चुनें; इस फोटो पर AI कॉल नहीं भेजी गई।');
+}
+export function assertPhotoPixels(data){assertEvidence(photoEvidence(data));}
+
+// The visibility check needs representative pixels, not a second full-size
+// RGBA buffer. Five distributed horizontal strips also sample both page ends.
+export function assertPhotoCanvas(canvas){
+ const {width,height}=canvas,ctx=canvas.getContext('2d',{willReadFrequently:true});
+ if(!ctx)throw Error('Canvas memory allocation failed');
+ const stripHeight=Math.min(4,height),strips=Math.min(5,height),total={visible:0,light:0,count:0};
+ for(let i=0;i<strips;i++){
+  const y=Math.min(height-stripHeight,Math.max(0,Math.round(height*(i+.5)/strips-stripHeight/2)));
+  const evidence=photoEvidence(ctx.getImageData(0,y,width,stripHeight).data,410);
+  total.visible+=evidence.visible;total.light+=evidence.light;total.count+=evidence.count;
+ }
+ assertEvidence(total);
 }
 export function rotateOcrCanvas(source,turns){
  const t=((turns%4)+4)%4;if(!t)return source;

@@ -14,7 +14,12 @@ for(const provider of ['euron','coarena']){
  reply={cells:[{id:'h9_c4',raw:'72',confidence:.99}]};
  const grid=await cloudVision('iVBORw0KGgoAAA',{provider,prompt:'read',extract:r=>parseCloudGridAnswer(r,[{id:'h9_c4'}])});assert.equal(grid.cells[0].raw,'72');assert.equal(grid.__source,provider);
  reply={'f_132_gola::import':{prev:1,curr:2}};await ocrLogSheet('iVBORw0KGgoAAA',[],{},{});
- reply={grid:{13:{CUR_GOLA:79}},SHEET_DATE:'2026-10-12'};const erp=await ocrErpLogSheet('iVBORw0KGgoAAA',{hours:[13]});assert.equal(erp.grid[13].P04.v,'79');assert.equal(erp.grid[13].P04.referencePhase,'Y');assert(erp.grid[13].P01.estimated);
+ reply={grid:{13:{CUR_GOLA:79,CUR_GOEL:31,V132:79,LOAD_TF1:'180',MVA_TF1:'9.0'}},SHEET_DATE:'2026-10-12'};const erp=await ocrErpLogSheet('iVBORw0KGgoAAA',{hours:[13]});assert.equal(erp.grid[13].P04.v,'79');assert.equal(erp.grid[13].P04.referencePhase,'Y');assert(erp.grid[13].P01.estimated);
+ assert.deepEqual(Object.keys(reply.grid[13]),erp.__shiftReadings.map(c=>c.key));
+ assert.deepEqual(erp.__stats.shiftGate.errors.map(i=>i.id),['limit:13:CUR_GOEL','v132:13','mwmva:13:TF1']);
+ assert(erp.__shiftReadings.some(c=>c.key==='LOAD_TF1'&&c.rawOcrValue==='180'),'raw whole MW survives even when decimal/rating gate discards it');
+ assert(erp.__warnings.some(s=>s.includes('MVA')));assert(!Object.keys(erp.grid[13]).some(k=>k.startsWith('MVA')));
+ assert(JSON.stringify(calls.at(-1).body).includes('MVA_TF1'));
  reply={events:[],timeRows:[]};const remarks=await parseLogsheetRemarks('iVBORw0KGgoAAA');assert.equal(remarks.__error,null);
  assert(calls.slice(-4).every(c=>c.url.startsWith(provider==='euron'?'https://api.euron.one/':'https://coarena.ai/')));
 }

@@ -154,11 +154,14 @@ function traceRule(binary,w,h,axis,seeds,index,otherSpacing,stabilizeRules){
   const first=i;while(i<trusted.length&&trusted[i])i++;
   if(first>0&&i<trusted.length&&along[i-1]-along[first]+step<Math.max(half*2,otherSpacing*.9))for(let j=first;j<i;j++)trusted[j]=false;
  }
- const uncertainSegments=[];let start=-1;
+ const uncertainSegments=[],unsupportedRanges=[];let start=-1;
  for(let n=0;n<=along.length;n++){
   if(n<along.length&&!trusted[n]){if(start<0)start=n;continue;}
   if(start<0)continue;
   const end=n-1,duration=along[end]-along[start]+step;
+  if((weak||outside)&&duration>=Math.max(10,otherSpacing*.25)){
+   unsupportedRanges.push({from:along[start],to:Math.min(extent,along[end]+step)});
+  }
   if(!weak&&!outside&&duration>=Math.max(10,otherSpacing*.25)){
    const before=Math.max(0,start-1),after=Math.min(along.length-1,n);
    const from=Math.max(0,along[start]-localHalf),to=Math.min(extent,along[end]+localHalf);
@@ -177,7 +180,7 @@ function traceRule(binary,w,h,axis,seeds,index,otherSpacing,stabilizeRules){
  const points=along.map((q,i)=>axis==='xs'?{x:weak||outside?ideal:centred[i],y:q}:{x:q,y:weak||outside?ideal:centred[i]});
  // Geometrical boundaries include width/height; pixel centres stop one before.
  const last=points.at(-1);points.push(axis==='xs'?{x:last.x,y:extent}:{x:extent,y:last.y});
- return {points,confidence,coverage,weak,detected:!weak,seed:ideal,uncertainSegments};
+ return {points,confidence,coverage,weak,detected:!weak,seed:ideal,uncertainSegments,unsupportedRanges};
 }
 
 function pointAt(points,axis,q){
@@ -229,6 +232,30 @@ function faintRuleInk(binary,gray,w,h,axis){
  return extra;
 }
 
+// Compare the same measured interior widths at every offset. Discard gaps
+// with an unobserved edge: those widths simply echo the printed template.
+export function measuredColumnOffset(widths,weights){
+ if(widths.length!==64||weights?.length!==64)return 0;
+ const indices=widths.map((v,i)=>Number.isFinite(v)&&v>0&&i>=2&&i<62?i:-1).filter(i=>i>=0);
+ if(indices.length<32)return 0;
+ const mean=indices.reduce((sum,i)=>sum+widths[i],0)/indices.length;
+ function score(offset){
+  const avg=indices.reduce((sum,i)=>sum+weights[i+offset],0)/indices.length;
+  let dot=0,xx=0,yy=0;
+  for(const i of indices){
+   const x=widths[i]-mean,y=weights[i+offset]-avg;
+   dot+=x*y;xx+=x*x;yy+=y*y;
+  }
+  return xx>0&&yy>0?dot/Math.sqrt(xx*yy):0;
+ }
+ let best=0,maximum=score(0);
+ for(const offset of [-1,1,-2,2]){
+  const candidate=score(offset);
+  if(candidate>maximum+1e-8){best=offset;maximum=candidate;}
+ }
+ return best;
+}
+
 export async function detectGridMesh(cal,{signal,onProgress=()=>{},stabilizeRules=false,gray=null}={}){
  const {binary,w,h,xs,ys}=cal;
  if(!(binary instanceof Uint8Array)||binary.length!==w*h||!ordered(xs,w)||!ordered(ys,h))throw Error('ग्रिड पहचानने के लिए सही फोटो और क्रम में पंक्तियाँ/कॉलम चाहिए।');
@@ -259,7 +286,16 @@ export async function detectGridMesh(cal,{signal,onProgress=()=>{},stabilizeRule
   let px=x,py=y;for(let n=0;n<8;n++){px=pointAt(columns[col].points,'xs',py);py=pointAt(rows[row].points,'ys',px);}
   return {x:clamp(px,0,w),y:clamp(py,0,h)};
  }));
- const mesh={version:2,w,h,xs:[...xs],ys:[...ys],columns,rows,nodes,weakLines,uncertainSegments,reviewRequired:weakLines.length>0||uncertainSegments.length>0,seedRecovery:{columns:xSeeds!==xs,rows:ySeeds!==ys}};
+ const columnDetection=cal.columnDetection||null;
+ const columnRegistration=cal.columnRegistration||null;
+ const templateColumns=columnDetection==='weighted-template'||String(columnDetection||'').startsWith('global-rule-registration');
+ const weakColumnRegistration=templateColumns&&Number.isFinite(columnRegistration?.support)&&columnRegistration.support<.75;
+ const sampleRows=[.25,.5,.75].map(f=>nodes[Math.round((nodes.length-1)*f)]);
+ const measuredWidths=columns.slice(1).map((line,i)=>line.weak||columns[i].weak?null:median(sampleRows.map(row=>row[i+1].x-row[i].x)));
+ const columnPatternOffset=measuredColumnOffset(measuredWidths,cal.columnWeights);
+ const mesh={version:2,w,h,xs:[...xs],ys:[...ys],columns,rows,nodes,weakLines,uncertainSegments,
+  columnDetection,templateColumns,columnRegistration,weakColumnRegistration,columnPatternOffset,
+  reviewRequired:weakLines.length>0||uncertainSegments.length>0||templateColumns||columnPatternOffset!==0,seedRecovery:{columns:xSeeds!==xs,rows:ySeeds!==ys}};
  if(!validGridMesh(mesh))throw Error('फोटो की कुछ लाइनें आपस में मिल रही हैं। टेबल के चार कोने और ग्रिड फिर जाँचें।');
  return mesh;
 }

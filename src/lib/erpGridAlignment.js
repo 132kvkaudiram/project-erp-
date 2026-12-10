@@ -32,7 +32,11 @@ export function moveGridBoundary(lines,index,value,minGap=2){
   if(index<=0||index>=lines.length-1)return lines;
   const next=[...lines];next[index]=Math.max(lines[index-1]+minGap,Math.min(lines[index+1]-minGap,value));return next;
 }
-export function validGridBoundaries(lines,count,length){return Array.isArray(lines)&&lines.length===count+1&&lines[0]===0&&lines.at(-1)===length&&lines.every((v,i)=>Number.isFinite(v)&&(i===0||v>lines[i-1]))}
+export function validGridBoundaries(lines,count,length){
+  return Number.isFinite(length)&&length>0&&Array.isArray(lines)&&lines.length===count+1&&count>0&&
+    Math.abs(lines[0])<=.5&&Math.abs(lines.at(-1)-length)<=.5&&
+    lines.every((v,i)=>Number.isFinite(v)&&(i===0||v>lines[i-1]));
+}
 export function defaultGridQuad(w,h,full=w/h>2.6){
   const [l,t,r,b]=full?[0,0,1,1]:[.055,.198,.98,.665];
   return [{x:l*w,y:t*h},{x:r*w,y:t*h},{x:r*w,y:b*h},{x:l*w,y:b*h}];

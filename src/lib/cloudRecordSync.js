@@ -119,6 +119,9 @@ export function createCloudRecordMirror({client,table,stationId,keyColumn,keyOf,
   }
   async function pullInner(row){
     const remote=fromRow(row),key=keyOf(remote),initial=await loadLocal(key),local=project(initial),base=await baseline(key);
+    // The bulk SELECT can finish before a queued push. By the time this row
+    // enters its per-record lane, a later revision may already be recorded.
+    if(initial?.savedAt&&base&&Number.isFinite(Date.parse(base.stamp))&&Number.isFinite(Date.parse(row.updated_at))&&Date.parse(row.updated_at)<Date.parse(base.stamp))return {ok:true,count:0};
     if(!initial || !initial.savedAt){await saveLocal(key,{...initial,...remote});await remember(key,row);await closeConflict(key);return {ok:true,count:1};}
     if(equal(local,remote)){await remember(key,row);await closeConflict(key);return {ok:true,count:0};}
     const merged=mergeRecord(base?.record,local,remote);

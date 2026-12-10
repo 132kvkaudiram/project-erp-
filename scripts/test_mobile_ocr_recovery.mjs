@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { boundedCall, noteGeminiUnavailable, keyUnavailable, unavailableGeminiError, resetOcrAvailability } from '../src/lib/ocrAvailability.js';
 const store = new Map();
 globalThis.localStorage = {getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
+const wallClock=Date.now;
+let testClockOffset=0;
+Date.now=()=>wallClock()+testClockOffset;
 const ocr = await import('../src/lib/ocr.js');
 const { parseLogsheetRemarks } = await import('../src/lib/remarksParser.js');
 const { ocrErpLogSheet, activeErpRacers } = await import('../src/lib/erpOcr.js');
@@ -9,6 +12,8 @@ let passed = 0;
 const log = console.log, warn = console.warn;
 console.log = console.warn = () => {};
 async function check(name, run) {
+  // Independent scenarios must not inherit the preceding mock provider cooldown.
+  testClockOffset+=172800001;
   resetOcrAvailability(); store.clear(); store.set('ocr_relay_mode','off');
   await run(); passed++; log(`PASS ${name}`);
 }
@@ -137,4 +142,4 @@ try {
     const raw=store.get('kauriram_gemini_availability_v1');assert.ok(raw);assert.ok(!raw.includes('private-key'));
   });
   log(`\n${passed} functional checks passed.`);
-} finally {console.log=log;console.warn=warn;}
+} finally {console.log=log;console.warn=warn;Date.now=wallClock;}

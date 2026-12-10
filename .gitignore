@@ -21,3 +21,6 @@ verification/
 tmp/
 releases/
 scripts/.live*
+scripts/_diag_tmp.mjs
+ui.xml
+vivo_now.png

@@ -1,3 +1,15 @@
+// Spare rows share a logical reading with the preceding meter. Compare that
+// combined height to the median physical pitch of this photograph.
+export function shortDailySpareRows(ys,alignment){
+ const pitch=alignment?.medianPhysicalHeight,boundaries=alignment?.rowBoundaries;
+ if(!(pitch>0)||!Array.isArray(boundaries))return [];
+ const rows=[];
+ for(let i=0;i<ys.length-1;i++){
+  if(boundaries[i+1]-boundaries[i]===2&&ys[i+1]-ys[i]<=1.6*pitch)rows.push(i);
+ }
+ return rows;
+}
+
 // Trace local printed rules near the confirmed guide. A slightly tilted sheet
 // has different x/y rule positions in each row; a global rectangle clips ink.
 function peakRule(bin,w,h,axis,ideal,lo,hi,radius){

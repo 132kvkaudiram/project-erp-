@@ -13,6 +13,13 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { resetOcrAvailability } from '../src/lib/ocrAvailability.js';
 
+// Provider-session and key cooldowns survive successive scans. Advance the
+// test clock before each independent failure scenario so no earlier mock
+// response suppresses the requests that the next scenario intends to test.
+const wallClock = Date.now;
+let testClockOffset = 0;
+Date.now = () => wallClock() + testClockOffset;
+
 // Mock localStorage for Node (ocr.js reads provider settings lazily)
 const _ls = {};
 globalThis.localStorage = {
@@ -44,6 +51,7 @@ const t = (name, fn) => {
   catch (e) { fail++; console.error('  ✗', name, '\n    ', e.message); }
 };
 const tAsync = async (name, fn) => {
+  testClockOffset += 172800001;
   resetOcrAvailability();
   try { await fn(); pass++; console.log('  ✓', name); }
   catch (e) { fail++; console.error('  ✗', name, '\n    ', e.message); }
@@ -324,16 +332,16 @@ t('T79/T80: canonical set covers ALL 56 points together with the 9 constants', (
   assert.ok(canon.has('P61') && canon.has('P62'), 'YPH/BPH phaseSpread-covered');
   assert.ok(consts.has('P63'), 'SG is a constant');
 });
-t('expandCanonicalGrid: fill keys clone; ★ T85/T86 phaseSpread keys get ±1 (volt) / ±3-4 (cur) random', () => {
+t('expandCanonicalGrid: fill keys clone; phaseSpread keys get ±1 (volt) / ±1–3 (132 kV cur) random', () => {
   const g = expandCanonicalGrid({
     9: { CUR_GOLA: { v: 121, s: 'ok' }, V132: { v: 134, s: 'single' }, LOAD_TF1: { v: 17, s: 'conflict', alt: 21 } },
   });
-  // ★ T86: current तिकड़ी — anchor (P01) exact, बाक़ी दो फेज़ ±3-4
+  // Station rule: anchor (P01) exact, remaining phases ±1–3.
   assert.strictEqual(g[9].P01.v, '121');
   assert.strictEqual(g[9].P01.s, 'ok');
   for (const pk of ['P02', 'P04']) {
     const n = Number(g[9][pk].v);
-    assert.ok(n === 117 || n === 118 || n === 124 || n === 125, `${pk} anchor के ±3-4 में (मिला: ${g[9][pk].v})`);
+    assert.ok(Math.abs(n - 121) >= 1 && Math.abs(n - 121) <= 3, `${pk} anchor के ±1–3 में (मिला: ${g[9][pk].v})`);
     assert.strictEqual(g[9][pk].alt, '121', '⭕ alt = original anchor');
   }
   // ★ T85: V132 समूह — anchor P13 exact, line-voltages (P03/P08/P12) और
@@ -869,7 +877,7 @@ await tAsync('all-keys 429 → popup shows quota and retry time', async () => {
   } catch (e) {
     const msg = e.message;
     assert.ok(/quota/.test(msg), 'quota named in the message');
-    assert.ok(msg.includes('retry सूचना'), 'retry time is present');
+    assert.ok(msg.includes('अगली कोशिश') && msg.includes('Google ने quota reset का समय नहीं बताया'), 'retry time is present without inventing a server reset time');
     assert.ok(!/: no grid\b/.test(msg), 'no anonymous "no grid" bullets left');
     assert.ok(/Gemini 3\.8 Flash OCR अभी उपलब्ध नहीं/.test(msg), 'first bullet carries the provider cause');
   } finally { globalThis.fetch = _origFetch; }
@@ -900,7 +908,7 @@ await tAsync('models answer in prose → popup quotes their own words + photo hi
     const msg = e.message;
     assert.ok(msg.includes('invalid JSON response'), 'invalid-JSON named');
     assert.ok(msg.includes('log-sheet टेबल'), 'the model\'s own words are quoted');
-    assert.ok(msg.includes('table नहीं मिली'), 'the wrong-photo hint tail present');
+    assert.ok(msg.includes('स्पष्ट फोटो भेजें'), 'the provider’s wrong-photo hint is retained');
     assert.ok(!/: no grid\b/.test(msg), 'no anonymous bullets');
   } finally { globalThis.fetch = _origFetch; }
 });

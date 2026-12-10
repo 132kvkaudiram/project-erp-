@@ -1,4 +1,6 @@
-import {rotateOcrCanvas,assertPhotoPixels} from '../lib/ocrCanvasRotation.js';
+import {rotateOcrCanvas,assertPhotoCanvas} from '../lib/ocrCanvasRotation.js';
+import {createGridPhotoResources,gridCanvasDataUrl,gridBlobDataUrl,gridAlignmentFailure} from '../lib/gridPhotoResources.js';
+import {recordOcrIssue} from '../lib/ocrIssues.js';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {makeCanvas,toGray,binarise} from '../lib/erpStripScan.js';
 import {findErpPhotoPose} from '../lib/erpPhotoPose.js';
@@ -32,7 +34,7 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
  const defaultQuad=(w,h,full)=>defaultGridQuad(w,h,daily?true:full);
  const rowTitle=i=>daily?`${i+1}. ${dailyRows[i]?.label||''}`:`${SHEET_ROWS[i]} बजे`;
  const colTitle=i=>daily?(columnCount===1?'वर्तमान':i===0?'पिछली':'वर्तमान'):columnLabel(i);
- const svg=useRef(null),pane=useRef(null),drag=useRef(null),abort=useRef(null);
+ const svg=useRef(null),pane=useRef(null),drag=useRef(null),abort=useRef(null),resources=useRef(null);
  const [source,setSource]=useState(null),[quad,setQuad]=useState(null),[cal,setCal]=useState(initialCalibration),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [zoom,setZoom]=useState(initialCalibration?4:2),[opacity,setOpacity]=useState(.5),[selectedCorner,setSelectedCorner]=useState('photo'),[axis,setAxis]=useState(daily?'ys':'xs'),[line,setLine]=useState(1),[pan,setPan]=useState(false);
  const [pose,setPose]=useState({scale:1,x:0,y:0});
@@ -45,42 +47,88 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
  const snapPixels=useRef(new WeakMap());
  const selectedRows=useMemo(()=>SHEET_ROWS.map((hour,i)=>selectedHours.includes(hour)?i:-1).filter(i=>i>=0),[selectedHours.join(',')]);
  const review=useMemo(()=>cal?assessGridReview(cal,{rowIndices:daily?undefined:selectedRows}):{warnings:[],errors:[],issues:[],canConfirm:true},[cal,daily,selectedRows]);
+
+ const reportAlignmentError=e=>{
+  const failure=gridAlignmentFailure(e);
+  setError(failure.message);
+  recordOcrIssue({level:'error',flow:daily?'readings':'erp',stage:failure.oom?'grid-alignment-memory':'grid-alignment',message:failure.message,detail:failure.detail});
+ };
+ const showSource=async(el,scope,signal)=>{
+  const old=scope.source;
+  if(old?.el===el)return;
+  let uri;
+  try{uri=await scope.preview(el);}
+  catch(e){scope.release(el);throw e;}
+  if(signal.aborted){scope.revoke(uri);scope.release(el);return;}
+  const next={el,w:el.width,h:el.height,uri};
+  scope.source=next;setSource(next);
+  if(old){scope.revoke(old.uri);snapPixels.current.delete(old.el);scope.release(old.el);}
+ };
+ const releaseAlignment=scope=>{
+  const old=scope?.aligned;
+  if(!old)return;
+  scope.revoke(old.uri);scope.revoke(old.alignment?.traceUri);snapPixels.current.delete(old.canvas?.el);scope.release(old.canvas?.el);
+  scope.aligned=null;
+ };
+ const showAlignment=(aligned,scope)=>{
+  releaseAlignment(scope);scope.aligned=aligned;setCal(aligned);
+ };
  const alignSource=async(el,sourceQuad,detection=null)=>{
-  const signal=abort.current.signal;
-  assertPhotoPixels(el.getContext('2d',{willReadFrequently:true}).getImageData(0,0,el.width,el.height).data);
+  const signal=abort.current?.signal,scope=resources.current;
+  if(!signal||signal.aborted||!scope)return;
+  assertPhotoCanvas(el);
+  let flat,c,corrected,traceUri,uri,displayed=false;
+  try{
   setStatus('टेबल का तिरछापन ठीक कर रहे हैं…');
-  const flat=await rectifyGridCanvas(el,sourceQuad,{signal});if(signal.aborted)return;
-  const c=await calibrateOfflineGrid(flat,daily?{columnWeights:layout.columnWeights,rowCount:layout.physicalRows,rowWeights:Array(layout.physicalRows).fill(1)}:{});
+  flat=scope.own(await rectifyGridCanvas(el,sourceQuad,{signal}));if(signal.aborted)return;
+  c=await calibrateOfflineGrid(flat,{includeUri:false,...(daily?{columnWeights:layout.columnWeights,rowCount:layout.physicalRows,rowWeights:Array(layout.physicalRows).fill(1)}:{})});
+  scope.own(c.canvas.el);
   const physicalRows=daily?layout.physicalRows:28;
   if(detection?.rowFractions?.length===physicalRows+1)c.ys=detection.rowFractions.map((f,i)=>i===physicalRows?c.h:i===0?0:f*c.h);
   if(daily&&detection?.columnFractions?.length===columnCount+1)c.xs=detection.columnFractions.map((f,i)=>i===columnCount?c.w:i===0?0:f*c.w);
   const mesh=await detectGridMesh(c,{signal,stabilizeRules:!daily,gray:daily?null:toGray(c.canvas.ctx.getImageData(0,0,c.w,c.h).data,c.w,c.h),onProgress:(n,total)=>setStatus(`असली पंक्तियाँ और कॉलम पहचान रहे हैं… ${n}/${total}`)});
+  setStatus('पहचानी हुई लाइनें सुरक्षित कर रहे हैं…');
+  traceUri=await scope.preview(c.canvas.el);
+  if(signal.aborted)return;
   setStatus('लाइन की पूरी वक्रता के साथ खाने सीधा कर रहे हैं…');await new Promise(r=>setTimeout(r,0));
-  const corrected=await rectifyMeshCanvas(c.canvas.el,mesh,{signal,originalSource:el,sourceQuad});if(signal.aborted)return;
-  const ctx=corrected.getContext('2d',{willReadFrequently:true}),binary=binarise(toGray(ctx.getImageData(0,0,c.w,c.h).data,c.w,c.h),c.w,c.h);
+  corrected=scope.own(await rectifyMeshCanvas(c.canvas.el,mesh,{signal,originalSource:el,sourceQuad}));if(signal.aborted)return;
+  scope.release(c.canvas.el);scope.release(flat);
+  const ctx=corrected.getContext('2d',{willReadFrequently:true});
+  if(!ctx)throw Error('Canvas memory allocation failed');
+  const binary=binarise(toGray(ctx.getImageData(0,0,c.w,c.h).data,c.w,c.h),c.w,c.h);
+  uri=await scope.preview(corrected);if(signal.aborted)return;
   const totalLines=mesh.xs.length+mesh.ys.length;
-  const aligned={...c,canvas:{el:corrected,ctx,w:c.w,h:c.h},binary,uri:corrected.toDataURL('image/png'),manualGrid:true,alignment:{kind:'printed-line-mesh',warpVersion:4,sampling:'original-single-pass-cubic',sourceWidth:el.width,sourceHeight:el.height,originalCanvas:el,corners:sourceQuad,totalLines,detectedLines:totalLines-mesh.weakLines.length,weakLines:mesh.weakLines,uncertainSegments:mesh.uncertainSegments||[],reviewRequired:mesh.reviewRequired,traceUri:c.uri,mesh,autoOuter:!!detection?.ok,outerDetection:detection?.ok?{method:detection.method,edgeClipped:!!detection.edgeClipped,rotation:detection.rotation||0,skewDeg:Math.round((detection.skewDeg||0)*10)/10}:null,...(daily?{selectionKind:detection?.ok?'daily-previous-present-auto':'daily-previous-present-manual',tableDetection:detection?.ok?{method:detection.method,headerAnchored:!!detection.headerAnchored,needsPairCheck:!!detection.needsPairCheck,rotation:detection.rotation||0,rowRules:detection.rowFractions?.length,columns:['previous','present']}:null}:{})}};
-  setCal(daily?groupDailyAlignedRows(aligned,dailyRows,dailyPreviousKeys):aligned);
+  const aligned={...c,canvas:{el:corrected,ctx,w:c.w,h:c.h},binary,uri,manualGrid:true,alignment:{kind:'printed-line-mesh',warpVersion:4,sampling:'original-single-pass-cubic',sourceWidth:el.width,sourceHeight:el.height,originalCanvas:el,corners:sourceQuad,totalLines,detectedLines:totalLines-mesh.weakLines.length,weakLines:mesh.weakLines,uncertainSegments:mesh.uncertainSegments||[],reviewRequired:mesh.reviewRequired,traceUri,mesh,autoOuter:!!detection?.ok,outerDetection:detection?.ok?{method:detection.method,edgeClipped:!!detection.edgeClipped,rotation:detection.rotation||0,skewDeg:Math.round((detection.skewDeg||0)*10)/10}:null,...(daily?{selectionKind:detection?.ok?'daily-previous-present-auto':'daily-previous-present-manual',tableDetection:detection?.ok?{method:detection.method,headerAnchored:!!detection.headerAnchored,needsPairCheck:!!detection.needsPairCheck,rotation:detection.rotation||0,rowRules:detection.rowFractions?.length,columns:['previous','present']}:null}:{})}};
+  showAlignment(daily?groupDailyAlignedRows(aligned,dailyRows,dailyPreviousKeys):aligned,scope);displayed=true;
   setShowTrace(false);setLine(1);setZoom(3);setPan(true);setStatus('');setIssueCursor(-1);setCell(null);
+  }finally{
+   scope.release(c?.canvas?.el);scope.release(flat);
+   if(!displayed){scope.release(corrected);scope.revoke(uri);scope.revoke(traceUri);}
+  }
  };
  const findDailyTable=async original=>{
-  const candidates=[],signal=abort.current.signal;
+  const candidates=[],signal=abort.current?.signal,scope=resources.current;
+  if(!signal||signal.aborted||!scope)return null;
   setStatus('पिछली और वर्तमान की headings पहचान रहे हैं…');
   const headerHints=await readDailyHeaderHints(original,{signal});if(signal.aborted)return null;
-  const small=document.createElement('canvas'),scale=Math.min(1,2600/Math.max(original.width,original.height));
+  const small=scope.own(document.createElement('canvas')),scale=Math.min(1,2600/Math.max(original.width,original.height));
   small.width=Math.round(original.width*scale);small.height=Math.round(original.height*scale);
   small.getContext('2d').drawImage(original,0,0,small.width,small.height);
   // A full register may arrive sideways while an existing paired crop is tall.
   // Aspect ratio alone must never decide which orientation or columns to read.
-  for(let turns=0;turns<4;turns++){
+  try{for(let turns=0;turns<4;turns++){
    if(signal.aborted)return null;
    setStatus(`पूरी फोटो में पिछली + वर्तमान के कॉलम ढूँढ़ रहे हैं… ${turns+1}/4`);await new Promise(r=>setTimeout(r,0));
-   const view=quarterTurn(small,turns),ctx=view.getContext('2d',{willReadFrequently:true});
-   // Tilted photos are measured upright; the grey copy keeps thin rules intact.
-   const gray=toGray(ctx.getImageData(0,0,view.width,view.height).data,view.width,view.height);
-   const detection=detectDailyReadingTableTilted(binarise(gray,view.width,view.height),view.width,view.height,{physicalRows:layout.physicalRows,allowCroppedPair:true,headerHints:rotateDailyHeaderHints(headerHints,turns),gray,threshold:binarise,wide:true});
-   if(detection.ok){candidates.push({turns,detection,w:view.width,h:view.height});if(detection.headerAnchored)break;}
-  }
+   const view=quarterTurn(small,turns);
+   try{
+    const ctx=view.getContext('2d',{willReadFrequently:true});
+    if(!ctx)throw Error('Canvas memory allocation failed');
+    // Tilted photos are measured upright; the grey copy keeps thin rules intact.
+    const gray=toGray(ctx.getImageData(0,0,view.width,view.height).data,view.width,view.height);
+    const detection=detectDailyReadingTableTilted(binarise(gray,view.width,view.height),view.width,view.height,{physicalRows:layout.physicalRows,allowCroppedPair:true,headerHints:rotateDailyHeaderHints(headerHints,turns),gray,threshold:binarise,wide:true});
+    if(detection.ok){candidates.push({turns,detection,w:view.width,h:view.height});if(detection.headerAnchored)break;}
+   }finally{if(view!==small){view.width=0;view.height=0;}}
+  }}finally{scope.release(small);}
   if(signal.aborted)return null;
   const identified=candidates.filter(c=>!c.detection.needsPairCheck);
   // Headerless strips have a 180-degree twin. Show the measured pair in the
@@ -89,25 +137,42 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
   if(identified.length)candidates.splice(0,candidates.length,...identified);
   if(candidates.length!==1){setZoom(1);setStatus(candidates.length?'एक से अधिक टेबल/दिशाएँ मिल रही हैं। सिर्फ पिछली + वर्तमान कॉलम के चार कोने मिलाएँ।':'पिछली + वर्तमान के पूरे कॉलम साफ नहीं पहचाने गए। फोटो घुमाकर इनके चार कोने मिलाएँ; header, अन्तर और MF बाहर रखें।');return null;}
   const found=candidates[0],el=quarterTurn(original,found.turns),q=found.detection.quad.map(p=>({x:p.x*el.width/found.w,y:p.y*el.height/found.h}));
-  if(!validGridQuad(q,el.width,el.height)){setStatus('टेबल की सीमाएँ स्पष्ट नहीं हैं। पिछली + वर्तमान के चार कोने फोटो से मिलाएँ।');return null;}
+  if(el!==original)scope.own(el);
+  if(!validGridQuad(q,el.width,el.height)){if(el!==original)scope.release(el);setStatus('टेबल की सीमाएँ स्पष्ट नहीं हैं। पिछली + वर्तमान के चार कोने फोटो से मिलाएँ।');return null;}
   return {el,q,detection:{...found.detection,rotation:found.turns*90}};
  };
- useEffect(()=>{let active=true;const ctrl=new AbortController();abort.current=ctrl;
-  if(initialCalibration){setCal(initialCalibration);const el=initialCalibration.alignment?.originalCanvas;if(el){setSource({el,w:el.width,h:el.height,uri:el.toDataURL('image/png')});setQuad(initialCalibration.alignment.corners)}return()=>ctrl.abort()}
+ useEffect(()=>{let active=true;const ctrl=new AbortController(),scope=createGridPhotoResources();abort.current=ctrl;resources.current=scope;
+  const cleanup=()=>{active=false;ctrl.abort();scope.dispose();if(abort.current===ctrl)abort.current=null;if(resources.current===scope)resources.current=null;};
+  if(initialCalibration){
+   setCal(initialCalibration);setSource(null);setQuad(null);setBusy(true);
+   (async()=>{try{
+    const el=initialCalibration.alignment?.originalCanvas;
+    if(el){await showSource(el,scope,ctrl.signal);if(active)setQuad(initialCalibration.alignment.corners);}
+    if(!active)return;
+    const uri=initialCalibration.canvas?.el?await scope.preview(initialCalibration.canvas.el):initialCalibration.uri;
+    if(active)showAlignment({...initialCalibration,uri},scope);
+   }catch(e){if(active&&e.name!=='AbortError')reportAlignmentError(e)}finally{if(active)setBusy(false)}})();
+   return cleanup;
+  }
   setCal(null);setDailyBoundsChosen(false);setPose({scale:1,x:0,y:0});setError('');setShowTrace(false);setCell(null);
-  setBusy(true);setStatus('फोटो खोल रहे हैं… बड़े फोटो में कुछ सेकंड लग सकते हैं।');(async()=>{try{await new Promise(r=>setTimeout(r,0));const original=await makeCanvas(imageSrc,4608);let el=original.el;
-   if(active){setSource({el,w:el.width,h:el.height,uri:el.toDataURL('image/jpeg',.98)});setQuad(defaultQuad(el.width,el.height));
-    if(daily){const found=await findDailyTable(el);if(!found||ctrl.signal.aborted)return;setSource({el:found.el,w:found.el.width,h:found.el.height,uri:found.el.toDataURL('image/jpeg',.98)});setQuad(found.q);setDailyBoundsChosen(true);await alignSource(found.el,found.q,found.detection);return;}
+  setSource(null);setQuad(null);
+  setBusy(true);setStatus('फोटो खोल रहे हैं… बड़े फोटो में कुछ सेकंड लग सकते हैं।');(async()=>{try{await new Promise(r=>setTimeout(r,0));const original=await makeCanvas(imageSrc,4608);let el=scope.own(original.el);
+   if(active){await showSource(el,scope,ctrl.signal);if(!active)return;setQuad(defaultQuad(el.width,el.height));
+    if(daily){const found=await findDailyTable(el);if(!found||ctrl.signal.aborted)return;await showSource(found.el,scope,ctrl.signal);if(!active)return;setQuad(found.q);setDailyBoundsChosen(true);await alignSource(found.el,found.q,found.detection);return;}
     setStatus('फोटो में reading table ढूँढ़ रहे हैं…');await new Promise(r=>setTimeout(r,0));
-    const small=document.createElement('canvas'),scale=Math.min(1,1600/Math.max(el.width,el.height));small.width=Math.round(el.width*scale);small.height=Math.round(el.height*scale);const ctx=small.getContext('2d',{willReadFrequently:true});ctx.drawImage(el,0,0,small.width,small.height);
-    const gray=toGray(ctx.getImageData(0,0,small.width,small.height).data,small.width,small.height);
-    const found=await findErpPhotoPose(gray,small.width,small.height,{signal:ctrl.signal,onProgress:setStatus});
+    if(!active)return;
+    const small=scope.own(document.createElement('canvas')),scale=Math.min(1,1600/Math.max(el.width,el.height));small.width=Math.round(el.width*scale);small.height=Math.round(el.height*scale);const ctx=small.getContext('2d',{willReadFrequently:true});
+    let found;
+    try{if(!ctx)throw Error('Canvas memory allocation failed');ctx.drawImage(el,0,0,small.width,small.height);
+     const gray=toGray(ctx.getImageData(0,0,small.width,small.height).data,small.width,small.height);
+     found=await findErpPhotoPose(gray,small.width,small.height,{signal:ctrl.signal,onProgress:setStatus});
+    }finally{scope.release(small);}
     if(ctrl.signal.aborted)return;
-    if(found){el=quarterTurn(el,found.turns);const detection={...found.detection,rotation:found.turns*90,orientationBasis:found.orientationBasis};const q=detection.quad.map(p=>({x:p.x*el.width/found.w,y:p.y*el.height/found.h}));setSource({el,w:el.width,h:el.height,uri:el.toDataURL('image/jpeg',.98)});setQuad(q);await alignSource(el,q,detection)}
+    if(found){const rotated=quarterTurn(el,found.turns);if(rotated!==el)scope.own(rotated);el=rotated;const detection={...found.detection,rotation:found.turns*90,orientationBasis:found.orientationBasis};const q=detection.quad.map(p=>({x:p.x*el.width/found.w,y:p.y*el.height/found.h}));await showSource(el,scope,ctrl.signal);if(!active)return;setQuad(q);await alignSource(el,q,detection)}
     else setStatus('पूरी टेबल या उसकी दिशा स्पष्ट नहीं मिली। फोटो घुमाकर चार कोने मिलाएँ।');
    }
-  }catch(e){if(active&&e.name!=='AbortError')setError(e.message)}finally{if(active)setBusy(false)}})();
-  return()=>{active=false;ctrl.abort()};
+  }catch(e){if(active&&e.name!=='AbortError')reportAlignmentError(e)}finally{if(active)setBusy(false)}})();
+  return cleanup;
  },[imageSrc,initialCalibration]);
  useEffect(()=>{if(!pane.current)return;const obs=new ResizeObserver(([entry])=>setView({w:entry.contentRect.width,h:entry.contentRect.height}));obs.observe(pane.current);return()=>obs.disconnect()},[]);
  const editing=!!cal,w=cal?.w||source?.w||1,h=cal?.h||source?.h||1,margin=Math.max(w,h)*.025;
@@ -140,8 +205,26 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
  const changeZoom=value=>{const p=pane.current,ratio=value/zoom,cx=(p.scrollLeft+p.clientWidth/2)*ratio-p.clientWidth/2,cy=(p.scrollTop+p.clientHeight/2)*ratio-p.clientHeight/2;setZoom(value);requestAnimationFrame(()=>{p.scrollLeft=Math.max(0,cx);p.scrollTop=Math.max(0,cy)})};
  const resetPhoto=full=>{setDailyBoundsChosen(!!full);setPose({scale:1,x:0,y:0});setQuad(defaultQuad(w,h,full));setError('')};
  const scalePhoto=factor=>{setDailyBoundsChosen(true);setPose(scaleGridPhotoPose(pose,quad,factor))};
- const rotate=()=>{if(!source||busy)return;setDailyBoundsChosen(false);const el=rotateOcrCanvas(source.el,1);setSource({el,w:el.width,h:el.height,uri:el.toDataURL('image/jpeg',.98)});setPose({scale:1,x:0,y:0});setQuad(defaultQuad(el.width,el.height));resetView()};
- const prepare=async()=>{if(daily&&!dailyBoundsChosen){setError('पहले पिछली + वर्तमान के चार कोने मिलाएँ। पूरी फोटो को दो reading कॉलम न मानें।');return;}setBusy(true);setError('');try{const sourceQuad=sourceGridQuad(quad,pose);if(!validGridQuad(sourceQuad,source.w,source.h))throw Error('जाल के चारों कोने फोटो के अंदर रखें। फोटो खिसकाकर या बड़ी करके टेबल मिलाएँ।');await alignSource(source.el,sourceQuad)}catch(e){if(e.name!=='AbortError')setError(e.message)}finally{if(!abort.current.signal.aborted)setBusy(false)}};
+ const rotate=async()=>{
+  const signal=abort.current?.signal,scope=resources.current;
+  if(!source||busy||!signal||signal.aborted||!scope)return;
+  setBusy(true);setError('');setDailyBoundsChosen(false);
+  let el;
+  try{
+   el=scope.own(rotateOcrCanvas(source.el,1));await showSource(el,scope,signal);if(signal.aborted)return;
+   setPose({scale:1,x:0,y:0});setQuad(defaultQuad(el.width,el.height));resetView();
+  }catch(e){if(el!==scope.source?.el)scope.release(el);if(!signal.aborted&&e.name!=='AbortError')reportAlignmentError(e);}
+  finally{if(!signal.aborted)setBusy(false);}
+ };
+ const prepare=async()=>{
+  const signal=abort.current?.signal;if(!signal||signal.aborted||busy)return;
+  if(daily&&!dailyBoundsChosen){setError('पहले पिछली + वर्तमान के चार कोने मिलाएँ। पूरी फोटो को दो reading कॉलम न मानें।');return;}
+  setBusy(true);setError('');
+  try{
+   const sourceQuad=sourceGridQuad(quad,pose);if(!validGridQuad(sourceQuad,source.w,source.h))throw Error('जाल के चारों कोने फोटो के अंदर रखें। फोटो खिसकाकर या बड़ी करके टेबल मिलाएँ।');await alignSource(source.el,sourceQuad);
+  }catch(e){if(!signal.aborted&&e.name!=='AbortError')reportAlignmentError(e);}
+  finally{if(!signal.aborted)setBusy(false);}
+ };
  const nudge=(dx,dy)=>{if(!editing)setDailyBoundsChosen(true);if(editing){setLens({kind:'line',axis,i:line,point:{x:w/2,y:h/2},right:true,bottom:false});setCal(c=>({...c,[axis]:moveGridBoundary(c[axis],line,c[axis][line]+(axis==='xs'?dx:dy))}))}else if(selectedCorner==='photo')setPose(p=>({...p,x:p.x+dx*5,y:p.y+dy*5}));else{const p=quad[selectedCorner];setLens({kind:'corner',i:selectedCorner,right:selectedCorner===0||selectedCorner===3,bottom:selectedCorner<2});setCorner(selectedCorner,{x:p.x+dx,y:p.y+dy})}};
  const focusIssue=(index)=>{if(!review.issues.length)return;const next=Number.isInteger(index)?index:(issueCursor+1)%review.issues.length,item=review.issues[next];setIssueCursor(next);setShowTrace(false);setInspect(false);setAxis(item.axis);setLine(item.index);setPan(true);setZoom(Math.max(4,zoom));focusPoint(item.x,item.y)};
  const snapSelected=()=>{
@@ -176,7 +259,8 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
  else if(needsPairCheck&&review.requiresManualReview)confirmLabel='क्रम और पीली सीमाएँ जाँच लीं — आगे बढ़ें ✓';
  else if(needsPairCheck)confirmLabel='कॉलम का क्रम सही है — आगे बढ़ें ✓';
  else if(review.requiresManualReview)confirmLabel='पीली सीमाएँ जाँच लीं — आगे बढ़ें ✓';
- const confirm=()=>{
+ const confirm=async()=>{
+  if(busy)return;
   if(!validGridBoundaries(cal.xs,columnCount,cal.w)||!validGridBoundaries(cal.ys,rowCount,cal.h)){
    setError(`सभी ${columnCount} कॉलम और ${rowCount} पंक्तियाँ सही क्रम में मिलाएँ।`);
    setShowTrace(false);
@@ -188,9 +272,24 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
    return;
   }
   if(traceDiffers){setShowTrace(false);return;}
-  onAligned({...cal,manualGrid:true,alignment:{...cal.alignment,confirmed:true,
-   reviewWarnings:review.warnings.length,reviewEvidence:review.evidence,
-   manualReviewConfirmed:review.requiresManualReview,pairOrderConfirmed:needsPairCheck,at:Date.now()}});
+  const signal=abort.current?.signal,scope=resources.current;
+  if(!signal||signal.aborted||!scope)return;
+  setBusy(true);setStatus('ग्रिड सुरक्षित कर रहे हैं…');
+  try{
+   // The preview URLs belong to this modal. Hand off durable image data and
+   // the original, lossless OCR canvases before closing it.
+   const reused=initialCalibration?.canvas?.el===cal.canvas?.el&&initialCalibration?.uri&&!initialCalibration.uri.startsWith('blob:');
+   const uri=reused?initialCalibration.uri:gridCanvasDataUrl(cal.canvas.el);
+   const trace=scope.blob(cal.alignment?.traceUri);
+   const traceUri=trace?await gridBlobDataUrl(trace):cal.alignment?.traceUri;
+   if(signal.aborted)return;
+   const aligned={...cal,uri,manualGrid:true,alignment:{...cal.alignment,traceUri,confirmed:true,
+    reviewWarnings:review.warnings.length,reviewEvidence:review.evidence,
+    manualReviewConfirmed:review.requiresManualReview,pairOrderConfirmed:needsPairCheck,at:Date.now()}};
+   scope.retain(cal.canvas.el);scope.retain(cal.alignment?.originalCanvas);
+   onAligned(aligned);
+  }catch(e){if(!signal.aborted&&e.name!=='AbortError')reportAlignmentError(e);}
+  finally{if(!signal.aborted){setBusy(false);setStatus('');}}
  };
  const edgeLabels=editing?cal.ys:SHEET_ROWS.map((_,i)=>i/28*h);
  const meshIndex=l=>daily&&l.axis==='ys'?(cal?.dailyAlignment?.rowBoundaries[l.i]??l.i):l.i;
@@ -260,7 +359,7 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
     {editing&&needsPairCheck&&<p data-grid-pair-order className="text-xs text-amber-200">शीर्षक बाहर हैं। पहला मीटर ऊपर, पिछली बाएँ और वर्तमान दाएँ जाँचें।</p>}
     {editing&&review.requiresManualReview&&review.canConfirm&&<p data-grid-manual-review className="text-xs text-amber-200">{review.evidence.boundaryCount} चिह्नित सीमाएँ फोटो से मिलाएँ। अंक सही खानों में हों तो नीचे पुष्टि करें।</p>}
     {error&&<p role="alert" className="text-sm text-red-300">{error}</p>}
-    <div data-grid-actions className="flex flex-wrap gap-2 text-xs">{!editing?<>{!daily&&<button className="bg-slate-700 rounded px-3 py-2" disabled={!source} onClick={()=>resetPhoto(false)}>पूरी logsheet का जाल</button>}<button className="bg-slate-700 rounded px-3 py-2" disabled={!source} onClick={()=>resetPhoto(true)}>{daily?'फोटो में सिर्फ दोनों reading कॉलम हैं':'फोटो में सिर्फ table है'}</button><button className="bg-teal-600 rounded px-4 py-3 font-bold ml-auto" disabled={!quad||!source||(daily&&!dailyBoundsChosen)} onClick={prepare}>लाइनें अपने-आप मिलाएँ →</button></>:<>{source&&<button data-grid-source-corners className="bg-slate-700 rounded px-3 py-2" onClick={()=>{setCal(null);setShowTrace(false);if(daily){setZoom(1);setPan(true);focusPoint(source.w/2,source.h/2)}else resetView()}}>{daily?'← पूरी फोटो / कॉलम का चयन':'← टेबल के कोने'}</button>}<button type="button" data-grid-confirm className="bg-teal-600 rounded px-4 py-3 font-bold ml-auto" onClick={confirm}>{confirmLabel}</button></>}</div>
+    <div data-grid-actions className="flex flex-wrap gap-2 text-xs">{!editing?<>{!daily&&<button className="bg-slate-700 rounded px-3 py-2" disabled={!source} onClick={()=>resetPhoto(false)}>पूरी logsheet का जाल</button>}<button className="bg-slate-700 rounded px-3 py-2" disabled={!source} onClick={()=>resetPhoto(true)}>{daily?'फोटो में सिर्फ दोनों reading कॉलम हैं':'फोटो में सिर्फ table है'}</button><button className="bg-teal-600 rounded px-4 py-3 font-bold ml-auto" disabled={!quad||!source||(daily&&!dailyBoundsChosen)} onClick={prepare}>लाइनें अपने-आप मिलाएँ →</button></>:<>{source&&<button data-grid-source-corners className="bg-slate-700 rounded px-3 py-2" onClick={()=>{releaseAlignment(resources.current);setCal(null);setCell(null);setShowTrace(false);if(daily){setZoom(1);setPan(true);focusPoint(source.w/2,source.h/2)}else resetView()}}>{daily?'← पूरी फोटो / कॉलम का चयन':'← टेबल के कोने'}</button>}<button type="button" data-grid-confirm className="bg-teal-600 rounded px-4 py-3 font-bold ml-auto" onClick={confirm}>{confirmLabel}</button></>}</div>
    </>}
   </footer>
   {cell&&<ErpGridCellReview cal={cal} cell={cell} paired={daily} title={daily?rowTitle(cell.row):`${rowTitle(cell.row)} · ${colTitle(cell.col)}`} onClose={()=>setCell(null)}/>}

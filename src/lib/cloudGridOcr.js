@@ -1,6 +1,7 @@
 import {assertOcrScanProvider} from './ocrProviderSelection.js';
 import {needsNumericZeroReview} from './numericZeroReview.js';
 import {planErpAccuracyReview,reviewErpTemporalReadings} from './erpAccuracyReview.js';
+import {assessErpShift} from './erpShiftGate.js';
 import {erpCurrentReviewReason} from './erpCurrentLimits.js';
 import {compactGridPrompt} from './ocrCompactPrompts.js';
 import {normalizeGridRaw,runGridPages,gridCoverage,incompleteGridResponse,GRID_SCAN_TIMEOUT_MS} from './ocrGridRecovery.js';
@@ -192,7 +193,7 @@ export function suspectCurrentJobs(jobs,samples,readings=[]){
  }
  return [...suspect].flatMap(id=>groups.get(id)||[]);
 }
-export function assembleCloudReadings(jobs,samples){
+function assembleRawCloudReadings(jobs,samples){
   const readings=[];
   for(const hour of [...new Set(jobs.map(j=>j.hour))])for(const field of OFFLINE_FIELDS){
     const group=jobs.filter(j=>j.hour===hour&&j.key===field.key);
@@ -219,8 +220,13 @@ export function assembleCloudReadings(jobs,samples){
     readings.push({hour,key:field.key,anchorCol:pick.anchorCol,...(recheckedWholeMva?{recheckedWholeMva:true}:{}),...(reason?{reason}:{}),...(marker?{zeroMarker:marker}:{}),phaseValues:field.cols.length>1?observedPhaseValues(checked,field.key,confidenceFloor):undefined,value:blocked?'':value,suggested:blocked?(pick.value===null?checked.find(s=>s.suggested)?.suggested||'':String(pick.value)):'',status:blocked?(phaseIssue?'current-phase-review':pick.value!==null?pick.status:checked.find(s=>s.problem&&s.problem!=='unread')?.problem||'unread'):pick.status,
       evidence:checked.map(s=>({id:s.job.id,col:s.job.col,text:s.raw,confidence:s.confidence,problem:s.problem,model:s.cell?.model,previousRaw:s.cell?.previousRaw,latestRaw:s.cell?.latestRaw,previousModel:s.cell?.previousModel,latestModel:s.cell?.latestModel,retryRaw:s.cell?.retryRaw,retryModel:s.cell?.retryModel,retryProblem:s.cell?.retryProblem,photo:s.job.evidencePhoto??s.job.box.toDataURL('image/jpeg',.9)}))});
   }
-  const withMarkers=readings.map(r=>r.zeroMarker&&r.value==='0'?{...r,phaseValues:Object.fromEntries((OFFLINE_FIELDS.find(f=>f.key===r.key)?.cols||[]).map(c=>[c,'0']))}:r);
-  return reviewErpTemporalReadings(reviewStationReadings(reviewTransformerPowerFromCurrent(reviewImpossibleMwOverMva(withMarkers))));
+  return readings.map(r=>r.zeroMarker&&r.value==='0'?{...r,phaseValues:Object.fromEntries((OFFLINE_FIELDS.find(f=>f.key===r.key)?.cols||[]).map(c=>[c,'0']))}:r);
+}
+function reviewCloudReadings(readings){
+  return reviewErpTemporalReadings(reviewStationReadings(reviewTransformerPowerFromCurrent(reviewImpossibleMwOverMva(readings))));
+}
+export function assembleCloudReadings(jobs,samples){
+  return reviewCloudReadings(assembleRawCloudReadings(jobs,samples));
 }
 export async function readCloudErpGrid(cal,hours,{provider,signal,onProgress=()=>{},onCheckpoint,previous=null,contrast=20,original=false,request,phaseMode='all',preferredPhase='Y',temperatureAnchor='both'}={}){
   assertOcrScanProvider(provider);
@@ -249,7 +255,11 @@ export async function readCloudErpGrid(cal,hours,{provider,signal,onProgress=()=
   signal?.addEventListener('abort',abort,{once:true});
   const timer=setTimeout(abort,GRID_SCAN_TIMEOUT_MS);let pass;
   const makeResult=stats=>{
-   let readings=assembleCloudReadings(jobs,samples);
+   const raw=assembleRawCloudReadings(jobs,samples);
+   // A partial retry can contain earlier operator decisions for other fields.
+   const approved=new Map((previous?.readings||[]).filter(r=>r.operatorApproval||r.status==='edited').map(r=>[fieldId(r),r]));
+   const shiftGate=assessErpShift(raw.map(r=>approved.get(fieldId(r))||r));
+   let readings=reviewCloudReadings(raw);
    if(previous)readings=reviewStationReadings(readings.map(r=>previous.readings.find(p=>p.hour===r.hour&&p.key===r.key&&p.value!==''&&(p.operatorApproval||p.status==='edited'||!r.evidence.some(e=>phaseRetryIds.has(e.id))))||r));
    readings=applyStationTemperatureEstimates(readings);
    if(phaseMode==='reference')readings=applyReferencePhaseEstimates(readings);
@@ -257,7 +267,7 @@ export async function readCloudErpGrid(cal,hours,{provider,signal,onProgress=()=
    const answeredGroups=new Set(jobs.filter(j=>samples[j.id]).map(j=>`${j.hour}:${j.key}`));
    const requested=jobs.filter(j=>samples[j.id]||stats.attemptedIds.has(j.id)||initialIds.has(j.id)&&(phaseMode!=='reference'||!answeredGroups.has(`${j.hour}:${j.key}`)));
    const coverage=gridCoverage(requested,samples,readings,stats),{attemptedIds,...summary}=stats;
-   return {...summary,providerMs,readings,samples:{...samples},coverage,readingsComplete:coverage.reviewReadings===0,hours:[...new Set(hours)].sort((a,b)=>a-b),provider,offline:false,partial:incompleteGridResponse(coverage,stats.errors),layout:'vertical-columns',phaseMode,preferredPhase,temperatureAnchor,preprocessing:original?'original':`grayscale + ${contrast}% contrast`,totalMs:Date.now()-start,rechecked:!!previous};
+   return {...summary,providerMs,readings,shiftGate,samples:{...samples},coverage,readingsComplete:coverage.reviewReadings===0,hours:[...new Set(hours)].sort((a,b)=>a-b),provider,offline:false,partial:incompleteGridResponse(coverage,stats.errors),layout:'vertical-columns',phaseMode,preferredPhase,temperatureAnchor,preprocessing:original?'original':`grayscale + ${contrast}% contrast`,totalMs:Date.now()-start,rechecked:!!previous};
   };
   const snapshot=stats=>onCheckpoint?.({...makeResult(stats),checkpoint:true,partial:true,readingsComplete:false});
   try{

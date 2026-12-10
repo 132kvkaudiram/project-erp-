@@ -18,4 +18,10 @@ const scalar=expandCanonicalGrid({7:{CUR_GOLA:{v:'89',s:'single'},V132:{v:'135',
 assert.equal(scalar[7].P04.v,'89');assert(scalar[7].P04.observed);assert(scalar[7].P01.estimated&&scalar[7].P02.estimated);
 assert.equal(scalar[7].P61.v,'135');assert(scalar[7].P61.observed);assert(scalar[7].P13.estimated&&scalar[7].P62.estimated);
 assert.deepEqual(enforceCloneRules(scalar).grid,scalar);
+const overLimit={hour:9,key:'CUR_GOEL',value:'150',anchorCol:32,phaseValues:{31:'149',32:'150',33:'151'},estimatedCols:[31,33]};
+const [held]=applyReferencePhaseEstimates([overLimit],{random:()=>.5});
+assert.equal(held.value,'');assert.equal(held.status,'current-limit-review');assert.equal(held.suggested,'150');
+assert.deepEqual(held.estimatedCols,[]);assert.deepEqual(held.phaseValues,{32:'150'});
+const [approved]=applyReferencePhaseEstimates([{...overLimit,operatorApproval:{value:'150'}}],{random:()=>.5});
+assert.equal(approved.value,'150');assert.deepEqual(approved.phaseValues,{32:'150'});assert.deepEqual(approved.estimatedCols,[]);
 console.log('One-phase grid: 88 vs 184 boxes for four hours; persisted random companion estimates, no invented missing anchor, zero remains zero, SAP remarks are blank while local review retains provenance.');

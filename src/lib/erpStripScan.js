@@ -118,7 +118,7 @@ export function loadImage(src) {
 
 /** Draw the source onto a (possibly downscaled) canvas → {el,w,h,ctx}. */
 import { raceStartKey } from './ocr.js';
-import {assertPhotoPixels} from './ocrCanvasRotation.js';
+import {assertPhotoCanvas} from './ocrCanvasRotation.js';
 import { toGray, binarise } from './scanImagePixels.js';
 
 export async function makeCanvas(imgSrc, maxPx = STRIP_SCAN_TUNING.maxImagePx) {
@@ -133,12 +133,18 @@ export async function makeCanvas(imgSrc, maxPx = STRIP_SCAN_TUNING.maxImagePx) {
   if(isCanvas&&scale===1)return {el:img,w,h,ctx:img.getContext('2d',{willReadFrequently:true})};
   const el = document.createElement('canvas');
   el.width = w; el.height = h;
-  const ctx = el.getContext('2d', { willReadFrequently: true });
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, w, h);
-  assertPhotoPixels(ctx.getImageData(0,0,w,h).data);
-  return { el, w, h, ctx };
+  try {
+    const ctx = el.getContext('2d', { willReadFrequently: true });
+    if(!ctx)throw Error('Canvas memory allocation failed');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+    assertPhotoCanvas(el);
+    return { el, w, h, ctx };
+  } catch(error) {
+    el.width=0;el.height=0;
+    throw error;
+  }
 }
 
 export { toGray, binarise } from './scanImagePixels.js';

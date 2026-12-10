@@ -1,6 +1,7 @@
 import {getErpUploadState,recordErpSapReceipt,reviewLegacyErpHours} from '../lib/erpUploadReceipts.js';
 import { takeSheetPhoto } from '../lib/sheetCamera.js';
 import {assertErpCurrentLimit} from '../lib/erpCurrentLimits.js';
+import {assessErpShift} from '../lib/erpShiftGate.js';
 import {openLastMeasuringValues} from '../lib/sapLastValues.js';
 import ExportMenu from './ExportMenu.jsx';
 import PhotoSourceSheet from './PhotoSourceSheet.jsx';
@@ -569,6 +570,7 @@ export default function ErpUpload() {
     setBgScan(null);
     const agg = { ok: 0, vote: 0, conflict: 0, single: 0 };
     const failedParts = [];
+    const shiftReadings = [];
     const stripCache = {};
     let dateAsked = false;
     ocrStatsAccRef.current = null;
@@ -653,12 +655,14 @@ export default function ErpUpload() {
           const partEmpty = (result.__stats && result.__stats.emptyHours) || [];
           if (partEmpty.length) console.warn(`[erp-upload] भाग ${p + 1}: ${partEmpty.length} slots खाली — ${partEmpty.join(',')}`);
           const s = result.__stats || {};
+          shiftReadings.push(...(result.__shiftReadings||[]));
           agg.ok += s.ok || 0; agg.vote += s.vote || 0; agg.conflict += s.conflict || 0; agg.single += s.single || 0;
           const prev73 = ocrStatsAccRef.current || {};
           const sumN = (k) => (Number(prev73[k]) || 0) + (Number(s[k]) || 0);
           /* ★ TIER77: 🏁 report = sum of ALL parts, not just the last one */
           const stats73 = s && typeof s === 'object' ? {
             ...prev73, ...s,
+            shiftGate:assessErpShift(shiftReadings),
             ok: agg.ok, vote: agg.vote, conflict: agg.conflict, single: agg.single,
             ...(s.calls !== undefined || prev73.calls !== undefined ? { calls: sumN('calls') } : {}),
             ...(s.ms !== undefined || prev73.ms !== undefined ? { ms: sumN('ms') } : {}),
@@ -1857,6 +1861,12 @@ export default function ErpUpload() {
                     : `✗ ${rd.label} — ${String(rd.error || rd.lastError || 'no grid').split('\n')[0].slice(0, 130)}; 0/${rd.totalChunks} भाग`}
                 </div>
               ))}
+              {ocrStats.shiftGate&&(ocrStats.shiftGate.errors.length+ocrStats.shiftGate.warnings.length>0)&&(
+                <div className="mt-2 text-xs text-orange-800">
+                  <b>OCR के समय कॉलम जाँच</b>
+                  <ul className="ml-4 list-disc">{[...ocrStats.shiftGate.errors,...ocrStats.shiftGate.warnings].map(issue=><li key={issue.id}>{issue.reason}</li>)}</ul>
+                </div>
+              )}
             </div>
           )}
           {(stats.conflict > 0 || stats.vote > 0) && (

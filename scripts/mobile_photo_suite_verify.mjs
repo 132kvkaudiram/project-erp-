@@ -5,6 +5,7 @@ import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
 import {connectMobile} from './mobile_cdp.mjs';
+import {build} from 'esbuild';
 
 const {values:arg}=parseArgs({options:{photo:{type:'string'},mode:{type:'string'},date:{type:'string'},hours:{type:'string',default:'1-4'},provider:{type:'string',default:'openrouter'},scan:{type:'boolean',default:false},corners:{type:'string'},out:{type:'string'},port:{type:'string',default:'9223'},'zoom-check':{type:'boolean',default:false},'correction-id':{type:'string'},'date-unconfirmed':{type:'boolean',default:false},help:{type:'boolean'}}});
 if(arg.help){console.log('node scripts/mobile_photo_suite_verify.mjs --photo "C:/...jpg" --mode daily|erp --date YYYY-MM-DD [--hours 1-4] [--provider openrouter|groq|gemini|offline] [--scan] [--date-unconfirmed] [--corners "[[x,y],[x,y],[x,y],[x,y]]"] [--out unique-directory]');process.exit(0)}
@@ -24,11 +25,15 @@ try{await readFile(`${out}/report.json`);throw Error('Output already contains re
 const image=await readFile(arg.photo),c=await connectMobile({port:Number(arg.port)}),pause=ms=>new Promise(r=>setTimeout(r,ms));
 const panel=`[data-offline-ocr="${arg.mode}"]`,modal=arg.mode==='daily'?'[data-daily-grid-align]':'[data-erp-grid-align]';
 const report={version,photo:name,bytes:image.length,mode:arg.mode,readingDate:arg.date,dateConfirmed:!arg['date-unconfirmed'],hours:arg.mode==='erp'?hours:undefined,requestedProvider:arg.provider,requestedScan:arg.scan,applied:false,savedBusinessRecords:false,sapUpload:false};
+const audit=arg.mode==='erp';
+const heapSamples=[];
+let heapTimer=null,heapPending=false;
+const sampleHeap=async()=>{if(heapPending)return;heapPending=true;try{const {usedSize}=await c.send('Runtime.getHeapUsage',{},5000);if(Number.isFinite(usedSize))heapSamples.push(usedSize)}catch{}finally{heapPending=false}};
 let backupReady=false,scanStarted=false,finished=false,failure=null;
 const click=async(label,scope='document')=>c.evaluate(`(()=>{const p=${scope==='document'?'document':`document.querySelector(${JSON.stringify(scope)})`};const b=[...p.querySelectorAll('button')].find(b=>b.innerText.includes(${JSON.stringify(label)}));if(!b||b.disabled)throw Error('Unavailable test control: '+${JSON.stringify(label)});b.click();return true})()`);
 const input=async(selector,value)=>{await c.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing test input');Object.getOwnPropertyDescriptor(e.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))})()`);await pause(100)};
 const shot=async(name)=>{const {data}=await c.send('Page.captureScreenshot',{},60000);await writeFile(`${out}/${name}.png`,Buffer.from(data,'base64'))};
-const saveDataImage=async(selector,file,attribute='src')=>{const uri=await c.evaluate(`document.querySelector(${JSON.stringify(selector)})?.getAttribute(${JSON.stringify(attribute)})`,60000);if(uri?.startsWith('data:image/')){await writeFile(`${out}/${file}`,Buffer.from(uri.slice(uri.indexOf(',')+1),'base64'));return true}return false};
+const saveDataImage=async(selector,file,attribute='src')=>{const uri=await c.evaluate(`(async()=>{const uri=document.querySelector(${JSON.stringify(selector)})?.getAttribute(${JSON.stringify(attribute)});if(!uri?.startsWith('blob:'))return uri;const blob=await(await fetch(uri)).blob();return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)})})()`,60000);if(uri?.startsWith('data:image/')){await writeFile(`${out}/${file}`,Buffer.from(uri.slice(uri.indexOf(',')+1),'base64'));return true}return false};
 const progress=()=>c.evaluate(`(()=>{const p=document.querySelector(${JSON.stringify(panel)}),m=document.querySelector(${JSON.stringify(modal)});return {busy:!!p?.querySelector('[aria-label="OCR विकल्प"]')?.disabled,alignBusy:!!m?.querySelector('[role="status"]'),aligned:!!m?.querySelector('[data-grid-detection]'),modal:!!m,lines:m?.querySelectorAll('[data-grid-line]').length||0,status:(m?.querySelector('[role="status"]')||p?.querySelector('[role="status"]'))?.innerText||'',error:(m?.querySelector('[role="alert"]')||p?.querySelector('[role="alert"]'))?.innerText||'',footer:m?.querySelector('[data-grid-footer]')?.innerText?.slice(0,800),overflow:document.documentElement.scrollWidth-innerWidth}})()`,60000);
 
 try{
@@ -48,12 +53,14 @@ try{
  report.context=await c.evaluate(`(()=>{const p=__photoSuite.panel()?.memoizedProps;return {date:p?.selectedDate,existingReadings:p?.existingReadings||{}}})()`);
  await input(`${panel} [aria-label="OCR विकल्प"]`,arg.provider);
  if(arg.mode==='erp'){
-  await input(`${panel} [aria-label="Grid phase mode"]`,'reference');await input(`${panel} [aria-label="Grid reference phase"]`,'Y');
+  await input(`${panel} [aria-label="Grid phase mode"]`,'reference');
+  if(await c.evaluate(`!!document.querySelector(${JSON.stringify(panel+' [aria-label="Grid reference phase"]')})`))await input(`${panel} [aria-label="Grid reference phase"]`,'Y');
   for(let h=1;h<=24;h++){await c.evaluate(`(()=>{const b=[...document.querySelectorAll('button[aria-pressed]')].find(b=>Number(b.innerText.replace('●','').trim())===${h});if(!b)throw Error('Missing ERP hour ${h}');if((b.getAttribute('aria-pressed')==='true')!==${hours.includes(h)})b.click()})()`);await pause(25)}
  }
  // Capture provider/model metadata only; headers, keys and response contents stay on device.
  await c.evaluate(`(()=>{const s=__photoSuite;s.calls=[];s.native=window.Capacitor.nativePromise;window.Capacitor.nativePromise=function(plugin,method,args,...rest){if(plugin==='CapacitorHttp'&&/tokenharbor.ai|openrouter.ai|api.groq.com|generativelanguage.googleapis.com/.test(args?.url||'')){let d={};try{d=typeof args.data==='string'?JSON.parse(args.data):args.data||{}}catch{}s.calls.push({provider:new URL(args.url).hostname,model:d.model||args.url.split('/models/')[1]?.split(':')[0],at:Date.now(),reasoning:d.reasoning?.effort})}return s.native.call(this,plugin,method,args,...rest)}})()`);
  const alignStart=Date.now();
+ if(audit){await sampleHeap();heapTimer=setInterval(()=>void sampleHeap(),200);}
  await c.evaluate(`(async()=>{const blob=await(await fetch('data:image/jpeg;base64,${image.toString('base64')}')).blob(),dt=new DataTransfer();dt.items.add(new File([blob],${JSON.stringify(name)},{type:'image/jpeg'}));const e=document.querySelector(${JSON.stringify(panel+' input[type=file]')});if(!e)throw Error('Missing actual photo input');e.files=dt.files;e.dispatchEvent(new Event('change',{bubbles:true}));return {bytes:blob.size}})()`,60000);
  let p,seenBusy=false;for(let i=0;i<240;i++){p=await progress();seenBusy ||= p.alignBusy;if(p.aligned||p.error||seenBusy&&p.modal&&!p.alignBusy)break;if(i%40===0)console.log({stage:'alignment',photo:name,mode:arg.mode,status:p.status});await pause(250)}
  report.initialAutomaticSelection=!!p.aligned;
@@ -75,17 +82,26 @@ try{
   for(let i=0;i<240;i++){p=await progress();if(p.aligned||p.error)break;await pause(250)}
  }
  report.alignmentMs=Date.now()-alignStart;report.alignmentUi=p;
+ if(heapTimer){clearInterval(heapTimer);heapTimer=null;await sampleHeap();report.alignHeap={baselineBytes:heapSamples[0]??null,peakSampleBytes:heapSamples.length?Math.max(...heapSamples):null,finalBytes:heapSamples.at(-1)??null,samples:heapSamples.length,method:'CDP Runtime.getHeapUsage, 200 ms interval'};}
  report.alignment=await c.evaluate(`(()=>{const v=__photoSuite.cal();return v?{w:v.w,h:v.h,columns:v.xs.length-1,rows:v.ys.length-1,xs:v.xs,ys:v.ys,readBoth:v.dailyReadBoth,preserveEdges:v.preserveCellEdges,dailyAlignment:v.dailyAlignment,alignment:__photoSuite.clean(v.alignment)}:null})()`,60000);
+ if(audit&&report.alignment){
+  const diagnostic=await build({stdin:{contents:"import {assessGridReview} from './src/lib/erpGridReview.js'; globalThis.__auditReview=(cal,hours,feederBlockShift=false)=>{const SHEET_ROWS=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,18.5,19,19.5,20,20.5,21,21.5,22,23,24];const rowIndices=SHEET_ROWS.map((h,i)=>hours.includes(h)?i:-1).filter(i=>i>=0);return {columnDetection:cal.columnDetection,columnRegistration:cal.columnRegistration,advisory:assessGridReview(cal,{rowIndices}),strict:assessGridReview(cal,{rowIndices,enforceAuditRules:true,feederBlockShift})}};",resolveDir:process.cwd()},bundle:true,write:false,format:'iife',platform:'browser',logLevel:'silent'});
+  await c.evaluate(diagnostic.outputFiles[0].text);
+  report.gridAudit=await c.evaluate(`__auditReview(__photoSuite.cal(),${JSON.stringify(hours)})`,30000);
+  await c.evaluate('delete globalThis.__auditReview');
+ }
  await shot('grid');await saveDataImage(`${modal} [data-grid-photo]`,'grid-flat.png','href');
  report.selectionCloudCalls=await c.evaluate('__photoSuite.calls.length');
  if(!report.alignment){report.manualSelectionRequired=true;report.scanSkippedReason='Automatic selection did not produce a calibrated table; no OCR request sent.';finished=true;}
  else{
   assert.equal(report.alignment.columns,arg.mode==='daily'?2:64);assert.equal(report.alignment.rows,arg.mode==='daily'?22:28);
   if(arg.mode==='daily')assert(report.alignment.readBoth,'Daily must read Previous and Present together');
-  const confirm=await c.evaluate(`(()=>{const b=[...document.querySelector(${JSON.stringify(modal)}).querySelectorAll('button')].find(b=>b.innerText.includes('ग्रिड ठीक है'));return !!b&&!b.disabled})()`);
+  const confirm=await c.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(modal+' [data-grid-confirm]')});return !!b&&!b.disabled&&!b.innerText.includes('त्रुटि')})()`);
   if(!confirm){report.scanSkippedReason='Grid review blocks confirmation; manual correction required.';finished=true;}
   else{
-   await click('ग्रिड ठीक है',modal);await pause(250);
+   await c.evaluate(`document.querySelector(${JSON.stringify(modal+' [data-grid-confirm]')}).click()`);
+   for(let n=0;n<120;n++){if(!await c.evaluate(`!!document.querySelector(${JSON.stringify(modal)})`))break;await pause(250);}
+   assert(!await c.evaluate(`!!document.querySelector(${JSON.stringify(modal)})`),'Grid handoff did not finish');
    if(arg.provider!=='offline'){
     await c.evaluate(`(()=>{const s=[...document.querySelector(${JSON.stringify(panel)}).querySelectorAll('summary')].find(s=>s.innerText.includes('रंग, contrast'));if(s)s.parentElement.open=true})()`);
     await click('भेजे जाने वाले बॉक्स',panel);await pause(100);await saveDataImage(`${panel} img[alt="Cloud को भेजे जाने वाले labelled grayscale बॉक्स"]`,'request-preview.jpg');
@@ -142,6 +158,7 @@ try{
  report.businessAfter=await c.evaluate('__photoSuite.business()',60000);assert.deepEqual(report.businessAfter,report.businessBefore,'Business record hashes changed; do not claim scan-only verification');report.businessRecordsUnchanged=true;
 }catch(error){failure=error;report.error=String(error.message).replace(/(?:sk-|gsk_|AQ\.|AIza)[A-Za-z0-9_.-]{12,}/g,'[redacted]');}
 finally{
+ if(heapTimer)clearInterval(heapTimer);
  // Do not restore a cache while a request can still finish and overwrite it.
  if(scanStarted&&!finished){
   try{let p=await progress();if(p.busy){await click('रोकें',panel);for(let i=0;i<60;i++){await pause(250);p=await progress();if(!p.busy)break}}report.stoppedAfterFailure=!p.busy}catch(e){report.stopError=String(e.message)}

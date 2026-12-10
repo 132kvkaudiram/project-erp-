@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {REPORT_PDF_SCALE,REPORT_MAX_PIXELS,REPORT_MAX_SIDE,REPORT_JPEG_QUALITY,REPORT_CANVAS_SCALE} from '../src/lib/reportImageQuality.js';
+assert.equal(REPORT_PDF_SCALE,5,'single A4 renders at 360 DPI');
+assert.equal(REPORT_JPEG_QUALITY,.99,'WhatsApp source retains high JPEG quality');
+assert.equal(REPORT_CANVAS_SCALE,3,'native report canvases draw directly at 3x');
+assert(REPORT_MAX_PIXELS>=24_000_000&&REPORT_MAX_SIDE>=8192,'canvas cap supports legible report images');
+const pageW=841.89,pageH=595.28,one=Math.min(REPORT_PDF_SCALE,REPORT_MAX_SIDE/pageW,(REPORT_MAX_SIDE-1)/pageH,Math.sqrt(REPORT_MAX_PIXELS/(pageW*(pageH+1))))*.9999;
+assert(one>4.9,'single-page Daily Energy keeps high-resolution scale');
+const a4W=Math.ceil(pageW*one),a4H=Math.ceil(pageH*one);assert(a4W>=4100&&a4H>=2900,'single-page A4 has clear text pixel dimensions');
+const pages=2,totalH=pageH*pages,multi=Math.min(REPORT_PDF_SCALE,REPORT_MAX_SIDE/pageW,(REPORT_MAX_SIDE-pages)/totalH,Math.sqrt(REPORT_MAX_PIXELS/(pageW*(totalH+pages))))*.9999;
+assert(multi<=one&&Math.ceil(pageW*multi)*Math.ceil(totalH*multi)<REPORT_MAX_PIXELS,'multi-page reports reduce scale before allocating bounded canvas');
+console.log('PASS report image policy: 3x direct report canvases, 99% JPEG, high-DPI single-page A4, bounded multi-page allocation.');

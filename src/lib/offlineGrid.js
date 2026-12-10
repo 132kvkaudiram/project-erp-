@@ -7,6 +7,8 @@ import {offlineRecognize} from './alternativeOcr.js';
 import {ERP_CANONICAL_BY_KEY,erpValueInRange,isErpZeroWord,erpZeroMarker} from './erpTemplate.js';
 import {guardOfflineCandidate} from '../config/offlineOcrRules.js';
 import {reviewStationReadings,applyStationTemperatureEstimates,ERP_STATION_RULES,stationVoltageStatus} from '../config/erpStationRules.js';
+import {assessErpShift} from './erpShiftGate.js';
+import {erpCurrentReviewReason} from './erpCurrentLimits.js';
 import {localGridCellRect} from './gridCellGeometry.js';
 import {checkDailyMeterPairs,dailyGridFields,dailyFieldsForRow,requireDailyPrevious} from './meterReadingRules.js';
 import {checkDailyMeterContext} from './dailyOcrContext.js';
@@ -57,6 +59,16 @@ export function applyReferencePhaseEstimates(readings,{random=Math.random}={}){
   const f=OFFLINE_FIELDS.find(f=>f.key===c.key);if(f?.cols.length!==3||c.value===''||!/^\d+$/.test(c.value))return c;
   const anchor=f.cols.includes(c.anchorCol)?c.anchorCol:referenceColumn(c.key),n=Number(c.value),oldEst=new Set(c.estimatedCols||[]);
   const kind=ERP_CANONICAL_BY_KEY[c.key]?.kind,tolerance=phaseEstimateTolerance(kind);
+  const reason=erpCurrentReviewReason(c.key,kind,n);
+  if(reason){
+   // Keep literal phases available for review. Never carry forward companions
+   // sampled from an older, now implausible anchor.
+   const observed=Object.fromEntries(Object.entries(c.phaseValues||{}).filter(([col])=>!oldEst.has(Number(col))));
+   observed[anchor]=c.value;
+   const {phaseEstimateAnchor,...rest}=c;
+   const keepManual=c.operatorApproval||c.status==='edited';
+   return {...rest,anchorCol:anchor,phaseValues:observed,estimatedCols:[],...(keepManual?{}:{value:'',suggested:String(c.value),status:'current-limit-review',reason})};
+  }
   const sameAnchor=String(c.phaseValues?.[anchor])===String(c.value)&&(!c.phaseEstimateAnchor||c.phaseEstimateAnchor.col===anchor);
   const phases=Object.fromEntries(Object.entries(c.phaseValues||{}).filter(([col,v])=>!oldEst.has(Number(col))||sameAnchor&&Math.abs(Number(v)-n)<=tolerance));phases[anchor]=c.value;
   const estimatedCols=[...oldEst].filter(col=>col!==anchor&&phases[col]!==undefined);
@@ -221,7 +233,7 @@ export async function calibrateOfflineGrid(uri,options={}){
  const columnSelection=selectInitialGridColumns(vertical,w,weights,counts,bin);
  const xs=columnSelection.xs;
  const ys=horizontal.length===nRows+1?[0,...horizontal.slice(1,-1),h]:fitBoundaries(horizontal,h,options.rowWeights||Array(nRows).fill(1));
- return {canvas,w,h,xs,ys,binary:bin,verticalCount:vertical.length,horizontalCount:horizontal.length,columnDetection:columnSelection.mode,columnRegistration:columnSelection.registration||null,uri:canvas.el.toDataURL('image/jpeg',.93)};
+ return {canvas,w,h,xs,ys,binary:bin,verticalCount:vertical.length,horizontalCount:horizontal.length,columnDetection:columnSelection.mode,columnRegistration:columnSelection.registration||null,columnWeights:weights,...(options.includeUri===false?{}:{uri:canvas.el.toDataURL('image/jpeg',.93)})};
 }
 
 export function dailyOfflineRows(feeders){
@@ -346,6 +358,7 @@ export async function readOfflineGrid(cal,hours,onProgress=()=>{},options={}){
   const pick=chooseBoxReading(samples,f.key),safe=guardOfflineCandidate(pick,ERP_CANONICAL_BY_KEY[f.key]?.kind);readings.push({hour,key:f.key,...pick,...safe,phaseValues:f.cols.length>1?observedPhaseValues(samples,f.key):undefined,evidence:samples.map(s=>({text:s.text,photo:s.box.toDataURL('image/png'),col:s.col}))});
  }
  // Bus 33kV uses the transformer voltage; it remains a reviewed copy.
+ const shiftGate=assessErpShift(readings);
  const checked=applyStationTemperatureEstimates(reviewStationReadings(readings));
- return {readings:options.phaseMode==='reference'?applyReferencePhaseEstimates(checked):checked,phaseMode:options.phaseMode||'all',offline:true,networkRequests:0,hours};
+ return {readings:options.phaseMode==='reference'?applyReferencePhaseEstimates(checked):checked,phaseMode:options.phaseMode||'all',offline:true,networkRequests:0,hours,shiftGate};
 }

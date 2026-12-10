@@ -1021,3 +1021,10 @@ Daily और ERP में ग्रिड की पुष्टि से प�
 - SAP TXT integer temperature import fixed.
 - 132 kV companion phase rule corrected to random ±1–3.
 - v1.4.14 artifact verified signed and non-debuggable.
+
+## v1.4.15 audit update (10-12-2026)
+- Grid review now retains distinct warnings/errors, ±0.5 px tolerance, column registration and pattern evidence, and selected-hour weak-line diagnostics.
+- ERP raw readings are checked for feeder-limit, MW/MVA and column-shift signals before estimates. Daily spare-row geometry and reference-phase anchor limits are also checked.
+- JPEG Blob previews release obsolete canvases and URLs, preserve original OCR pixels, and use the faster verified WebView encoding route. Memory/allocation failures are recorded.
+- UFR missing-time instructions and a stale-cloud-pull race in tripping sync have been fixed. ERP regression 77/77 and tripping regression 28/28 passed.
+- The new strict geometry rules remain in advisory mode pending the clean-photo acceptance threshold. Full photo evidence and release checks are recorded in RELEASE_1.4.15.md.

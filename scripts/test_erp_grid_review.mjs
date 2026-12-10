@@ -18,6 +18,9 @@ assert(compressedReview.errors.some(e=>e.kind==='narrow-cell'&&e.axis==='xs'&&e.
 assert.equal(compressedReview.errors[0].y,37.5);
 assert.equal(assessGridReview({...cal,xs:[0,10,9,100]}).errors[0].id,'invalid-grid');
 assert.equal(assessGridReview({...cal,xs:[0,20,80,99]}).canConfirm,false);
+assert.equal(assessGridReview({...cal,xs:[0,20,80,100-.0003]}).canConfirm,true);
+const missingPrior=assessGridReview({w:100,h:100,xs:[0,10,11,50,100],ys});
+assert.equal(missingPrior.errors.find(i=>i.cell===1).index,2);
 const expanded={w:100,h:100,xs:[0,45,80,100],ys,alignment:{mesh:{xs:[0,10,80,100],ys,weakLines:[]}}};
 assert(assessGridReview(expanded).errors.some(e=>e.kind==='wide-cell'));
 const moderate=assessGridReview({...cal,xs:[0,9,80,100]});
@@ -43,6 +46,31 @@ const local=review.warnings.find(i=>i.kind==='unsupported-segment'&&i.axis==='xs
 assert.equal(local.x,20);assert.equal(local.y,36);
 assert.deepEqual(assessGridReview(uncertain,{rowIndices:[1]}).warnings.map(i=>i.id),review.warnings.map(i=>i.id),'Review IDs are stable');
 assert.deepEqual(assessGridReview(uncertain,{selectedHours:[1]}),review);
+const registered=structuredClone(cal);
+Object.assign(registered.alignment.mesh,{templateColumns:true,weakColumnRegistration:true,columnPatternOffset:1,weakLines:[{axis:'xs',index:0,confidence:.2}]});
+const candidate=assessGridReview(registered,{enforceAuditRules:true});
+assert(candidate.warnings.some(i=>i.id==='column-template'));
+assert(candidate.errors.some(i=>i.id==='column-shift-suspected'));
+assert(candidate.errors.some(i=>i.id==='column-pattern-shift')&&candidate.warnings.some(i=>i.id==='column-pattern-shift'));
+assert(assessGridReview(registered).canConfirm);
+registered.alignment.mesh.weakLines=[];
+assert(assessGridReview(registered,{enforceAuditRules:true}).canConfirm,'Pattern alone is advisory');
+assert(assessGridReview(registered,{enforceAuditRules:true,feederBlockShift:true}).errors.some(i=>i.id==='column-pattern-shift'));
+const weakFixture=structuredClone(cal);
+const strictRow={rowIndices:[1],enforceAuditRules:true};
+const weak=weakFixture.alignment.mesh.weakLines=[{axis:'xs',index:1,confidence:.35}];
+assert(assessGridReview(weakFixture,strictRow).canConfirm);
+weak[0].confidence=.349;
+assert(assessGridReview(weakFixture,strictRow).errors.some(i=>i.id==='weak:xs:1'));
+weak[0].confidence=.4;
+weakFixture.alignment.mesh.uncertainSegments=[{axis:'xs',index:1,from:25,to:35}];
+assert(assessGridReview(weakFixture,strictRow).canConfirm,'Exactly 40% overlap remains advisory');
+weakFixture.alignment.mesh.uncertainSegments[0].to=36;
+assert(!assessGridReview(weakFixture,strictRow).canConfirm);
+assert(assessGridReview(weakFixture,{...strictRow,rowIndices:[0]}).canConfirm);
+weakFixture.alignment.mesh.uncertainSegments=[];
+weakFixture.xs=[0,9,80,100];
+assert(assessGridReview(weakFixture,strictRow).errors.some(i=>i.id==='weak:xs:1'));
 
 // Daily Energy has Previous + Present columns and logical meter rows that can
 // include one or more printed spare rows. No meter ID is shifted by a spare.

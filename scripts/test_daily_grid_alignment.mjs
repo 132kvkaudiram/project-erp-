@@ -22,4 +22,13 @@ for(let i=0;i<rows.length;i++){
  assert.deepEqual(draws[0].slice(1,5),[0,physicalYs[layout.boundaries[i]],120,27*layout.weights[i]]);
 }
 assert.throws(()=>groupDailyAlignedRows({...pair,ys:[0,675]},rows,missing),/printed/);
+const firstSpare=layout.weights.indexOf(2),spareStart=layout.boundaries[firstSpare];
+const compressedYs=physicalYs.map((y,i)=>i===spareStart+2?physicalYs[spareStart]+27*1.59:y);
+const compressedCal={...current,ys:compressedYs};
+assert.throws(()=>groupDailyAlignedRows(compressedCal,rows,[],{enforceAuditRules:true}),e=>e.code==='DAILY_SPARE_ROW_MISMATCH'&&e.meterKeys.includes(rows[firstSpare].key));
+const groupedSpare=groupDailyAlignedRows(compressedCal,rows);
+const {assessGridReview}=await import('../src/lib/erpGridReview.js');
+assert(assessGridReview(groupedSpare).warnings.some(i=>i.kind==='DAILY_SPARE_ROW_MISMATCH'));
+assert(assessGridReview(groupedSpare).canConfirm);
+assert(assessGridReview({...groupedSpare,ys:current.ys}).warnings.every(i=>i.kind!=='DAILY_SPARE_ROW_MISMATCH'),'Manual correction clears the warning');
 console.log('PASS Daily aligned rows:25 physical boxes →22 stable meter IDs; both columns; all Previous/Present; zero Difference; whole-cell edge pixels preserved.');

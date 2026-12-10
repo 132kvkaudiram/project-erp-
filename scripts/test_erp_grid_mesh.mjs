@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import {detectGridMesh,meshCellCorners,meshLinePoints,meshCellPoint,validCurvedGridMesh,validGridMesh,rectifyMeshCanvas} from '../src/lib/erpGridMesh.js';
+import {detectGridMesh,meshCellCorners,meshLinePoints,meshCellPoint,validCurvedGridMesh,validGridMesh,rectifyMeshCanvas,measuredColumnOffset} from '../src/lib/erpGridMesh.js';
+const pattern=Array.from({length:64},(_,i)=>i===59?2.35:i===58?1.83:i===60?1.42:i>=10&&i<13?.8:1);
+assert.equal(measuredColumnOffset(pattern,pattern),0);
+assert.equal(measuredColumnOffset(pattern.map((_,i)=>pattern[i+1]||1),pattern),1);
+assert.equal(measuredColumnOffset(pattern.map(()=>null),pattern),0);
 
 const w=420,h=280,xs=[0,70,140,210,280,350,w],ys=[0,40,80,120,160,200,240,h];
 const near=(a,b,tolerance=2.5)=>assert(Math.abs(a-b)<=tolerance,`${a} differs from ${b} by more than ${tolerance}`);
@@ -21,6 +25,14 @@ function grid({curved=false,missing=null,decoys=false}={}){
 // Faint continuous print can supply evidence. Blank paper and a single
 // lighting step must still be reported as a missing border.
 const lost=grid({missing:'x2'}).binary;
+for(const [support,weak] of [[.74,true],[.75,false],[null,false]]){
+ const cal={binary:lost,w,h,xs,ys,columnDetection:'global-rule-registration',columnRegistration:{support}};
+ const result=await detectGridMesh(cal);
+ assert(result.templateColumns&&result.reviewRequired);
+ assert.equal(result.weakColumnRegistration,weak);
+ assert.equal(result.columnRegistration.support,support);
+ assert.equal(result.columnDetection,cal.columnDetection);
+}
 const gray=Uint8Array.from(lost,v=>v?50:180);
 for(let y=0;y<h;y++)gray[y*w+xs[2]]=171;
 const faded=await detectGridMesh({binary:lost,w,h,xs,ys},{stabilizeRules:true,gray});
