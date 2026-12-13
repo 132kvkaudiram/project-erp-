@@ -75,17 +75,31 @@ function stabilizePrintedRule(values,along,trusted,spacing,step,inkNear){
  });
 }
 
-function traceRule(binary,w,h,axis,seeds,index,otherSpacing,stabilizeRules){
+function bandSeedAt(bands,index,q){
+ let left=0,right=bands.length-1;
+ if(q<=bands[0].y)right=1;
+ else if(q>=bands[right].y)left=right-1;
+ else while(right-left>1){const mid=(left+right)>>1;if(bands[mid].y<=q)left=mid;else right=mid;}
+ const a=bands[left],b=bands[right],t=(q-a.y)/(b.y-a.y);
+ return a.xs[index]+(b.xs[index]-a.xs[index])*t;
+}
+
+function traceRule(binary,w,h,axis,seeds,index,otherSpacing,stabilizeRules,bandSeeds=null){
  const cross=axis==='xs'?w:h,extent=axis==='xs'?h:w,ideal=seeds[index];
- const before=index?seeds[index-1]:ideal-(seeds[1]-ideal),after=index<seeds.length-1?seeds[index+1]:ideal+(ideal-seeds[index-1]);
+ const step=Math.max(2,Math.ceil(extent/900)),along=[];for(let q=0;q<extent;q+=step)along.push(q);if(along.at(-1)!==extent-1)along.push(extent-1);
  // Unequal-width columns need asymmetric corridors. Using the smaller gap
  // on BOTH sides prevented a displaced rule beside a narrow column being found.
  // Leave a small gap between adjacent corridors. At the midpoint a strong
  // handwritten stroke can otherwise attract BOTH traces and collapse a cell.
- const low=Math.max(0,Math.ceil(ideal-(ideal-before)*.44));
- const high=Math.min(cross-1,Math.floor(ideal+(after-ideal)*.44)),count=high-low+1;
- const radius=Math.max(2,ideal-low,high-ideal);
- const step=Math.max(2,Math.ceil(extent/900)),along=[];for(let q=0;q<extent;q+=step)along.push(q);if(along.at(-1)!==extent-1)along.push(extent-1);
+ // On a curved sheet, move this entire corridor with the same numbered
+ // boundary in successive observed bands; never widen it across a neighbour.
+ const seedAt=(i,q)=>bandSeeds?bandSeedAt(bandSeeds,i,q):seeds[i];
+ const corridors=along.map(q=>{
+  const centre=seedAt(index,q),before=index?seedAt(index-1,q):centre-(seedAt(1,q)-centre),after=index<seeds.length-1?seedAt(index+1,q):centre+(centre-seedAt(index-1,q));
+  const low=Math.max(0,Math.ceil(centre-(centre-before)*.44)),high=Math.min(cross-1,Math.floor(centre+(after-centre)*.44));
+  return {centre,low,high,radius:Math.max(2,centre-low,high-centre)};
+ });
+ const low=Math.min(...corridors.map(c=>c.low)),high=Math.max(...corridors.map(c=>c.high)),count=high-low+1;
  const half=Math.round(clamp(otherSpacing*.65,10,48)),stride=extent+1;
  const prefix=new Uint32Array(count*stride);
  for(let k=0;k<count;k++){
@@ -96,22 +110,30 @@ function traceRule(binary,w,h,axis,seeds,index,otherSpacing,stabilizeRules){
   }
  }
  const support=(k,q,span=half)=>{const a=Math.max(0,q-span),b=Math.min(extent,q+span+1),base=k*stride;return (prefix[base+b]-prefix[base+a])/(b-a);};
- let previous=new Float32Array(count),current=new Float32Array(count);
+ let previous=new Float32Array(count).fill(-Infinity),current=new Float32Array(count).fill(-Infinity);
  const path=new Int16Array(count*along.length),maxMove=Math.max(1,Math.ceil(step*.45));
- for(let k=0;k<count;k++)previous[k]=support(k,along[0])*2-.035*Math.abs(low+k-ideal)/radius;
+ const first=corridors[0];
+ for(let k=first.low-low;k<=first.high-low;k++)previous[k]=support(k,along[0])*2-.035*Math.abs(low+k-first.centre)/first.radius;
  for(let n=1;n<along.length;n++){
-  for(let k=0;k<count;k++){
+  current.fill(-Infinity);
+  const corridor=corridors[n];
+  for(let k=corridor.low-low;k<=corridor.high-low;k++){
    let best=-Infinity,from=k;
    for(let j=Math.max(0,k-maxMove);j<=Math.min(count-1,k+maxMove);j++){
     const delta=Math.abs(j-k),score=previous[j]-.16*delta-.025*delta*delta;
     if(score>best){best=score;from=j;}
    }
-   current[k]=best+support(k,along[n])*2-.035*Math.abs(low+k-ideal)/radius;path[n*count+k]=from;
+   current[k]=best+support(k,along[n])*2-.035*Math.abs(low+k-corridor.centre)/corridor.radius;path[n*count+k]=from;
   }
   [previous,current]=[current,previous];
  }
  let chosen=0;for(let k=1;k<count;k++)if(previous[k]>previous[chosen])chosen=k;
  const values=new Array(along.length);
+ if(!Number.isFinite(previous[chosen])){
+  const points=along.map((q,n)=>axis==='xs'?{x:corridors[n].centre,y:q}:{x:q,y:corridors[n].centre});
+  const last=points.at(-1);points.push(axis==='xs'?{x:last.x,y:extent}:{x:extent,y:last.y});
+  return {points,confidence:0,coverage:0,weak:true,detected:false,seed:ideal,uncertainSegments:[],unsupportedRanges:[{from:0,to:extent}]};
+ }
  for(let n=along.length-1;n>=0;n--){values[n]=low+chosen;chosen=path[n*count+chosen];}
  // Median smoothing removes single-pixel print specks without flattening bends.
  const smooth=values.map((v,i)=>median(values.slice(Math.max(0,i-2),Math.min(values.length,i+3))));
@@ -124,7 +146,7 @@ function traceRule(binary,w,h,axis,seeds,index,otherSpacing,stabilizeRules){
  const refined=smooth.map((p,n)=>{
   const q=along[n],a=Math.max(0,q-localHalf),b=Math.min(extent,q+localHalf+1);
   let sum=0,weight=0;
-  for(let x=Math.max(low,Math.round(p)-3);x<=Math.min(high,Math.round(p)+3);x++){
+  for(let x=Math.max(corridors[n].low,Math.round(p)-3);x<=Math.min(corridors[n].high,Math.round(p)+3);x++){
    if(support(x-low,q)<.45)continue;
    let ink=0;for(let y=a;y<b;y++)ink+=axisPixel(binary,w,h,axis,x,y);
    const directional=ink/(b-a),strength=Math.max(0,directional-.2)**2;
@@ -177,7 +199,10 @@ function traceRule(binary,w,h,axis,seeds,index,otherSpacing,stabilizeRules){
  }
  const centred=stabilizeRules&&!weak&&!outside?stabilizePrintedRule(refined,along,trusted,otherSpacing,step,
   (p,q)=>[-1,0,1].some(d=>axisPixel(binary,w,h,axis,Math.round(p)+d,q))):refined;
- const points=along.map((q,i)=>axis==='xs'?{x:weak||outside?ideal:centred[i],y:q}:{x:q,y:weak||outside?ideal:centred[i]});
+ const points=along.map((q,i)=>{
+  const p=weak||outside?corridors[i].centre:centred[i];
+  return axis==='xs'?{x:p,y:q}:{x:q,y:p};
+ });
  // Geometrical boundaries include width/height; pixel centres stop one before.
  const last=points.at(-1);points.push(axis==='xs'?{x:last.x,y:extent}:{x:extent,y:last.y});
  return {points,confidence,coverage,weak,detected:!weak,seed:ideal,uncertainSegments,unsupportedRanges};
@@ -260,17 +285,19 @@ export async function detectGridMesh(cal,{signal,onProgress=()=>{},stabilizeRule
  const {binary,w,h,xs,ys}=cal;
  if(!(binary instanceof Uint8Array)||binary.length!==w*h||!ordered(xs,w)||!ordered(ys,h))throw Error('ग्रिड पहचानने के लिए सही फोटो और क्रम में पंक्तियाँ/कॉलम चाहिए।');
  cancelled(signal);await yieldFrame();
- const xSeeds=completeLattice(binary,w,h,'xs',xs),ySeeds=completeLattice(binary,w,h,'ys',ys);
+ const bandSeeds=cal.columnDetection==='banded-rule-registration'&&Array.isArray(cal.columnBands)&&cal.columnBands.length>=2&&
+  cal.columnBands.every((band,i)=>Number.isFinite(band.y)&&band.y>=0&&band.y<=h&&(!i||band.y>cal.columnBands[i-1].y)&&band.xs?.length===xs.length&&ordered(band.xs,w))?cal.columnBands:null;
+ const xSeeds=bandSeeds?xs:completeLattice(binary,w,h,'xs',xs),ySeeds=completeLattice(binary,w,h,'ys',ys);
  const columns=[],rows=[],weakLines=[],uncertainSegments=[],total=xs.length+ys.length;
  const xSpace=median(xSeeds.slice(1).map((p,i)=>p-xSeeds[i])),ySpace=median(ySeeds.slice(1).map((p,i)=>p-ySeeds[i]));
  let done=0;
  for(const [axis,seeds,out,otherSpace] of [['xs',xSeeds,columns,ySpace],['ys',ySeeds,rows,xSpace]]){
   let faint=null;
   for(let i=0;i<seeds.length;i++){
-   cancelled(signal);let line=traceRule(binary,w,h,axis,seeds,i,otherSpace,stabilizeRules);
+   cancelled(signal);let line=traceRule(binary,w,h,axis,seeds,i,otherSpace,stabilizeRules,axis==='xs'?bandSeeds:null);
    if(stabilizeRules&&gray?.length===w*h&&(line.weak||line.uncertainSegments.length)){
     faint??=faintRuleInk(binary,gray,w,h,axis);
-    const retry=traceRule(faint,w,h,axis,seeds,i,otherSpace,stabilizeRules);
+    const retry=traceRule(faint,w,h,axis,seeds,i,otherSpace,stabilizeRules,axis==='xs'?bandSeeds:null);
     const gapLength=rule=>rule.uncertainSegments.reduce((sum,s)=>sum+s.to-s.from,0);
     if(!retry.weak&&retry.coverage>=line.coverage&&retry.confidence>=line.confidence&&
        (line.weak||gapLength(retry)<gapLength(line)))line=retry;
@@ -288,7 +315,7 @@ export async function detectGridMesh(cal,{signal,onProgress=()=>{},stabilizeRule
  }));
  const columnDetection=cal.columnDetection||null;
  const columnRegistration=cal.columnRegistration||null;
- const templateColumns=columnDetection==='weighted-template'||String(columnDetection||'').startsWith('global-rule-registration');
+ const templateColumns=columnDetection==='weighted-template'||columnDetection==='banded-rule-registration'||String(columnDetection||'').startsWith('global-rule-registration');
  const weakColumnRegistration=templateColumns&&Number.isFinite(columnRegistration?.support)&&columnRegistration.support<.75;
  const sampleRows=[.25,.5,.75].map(f=>nodes[Math.round((nodes.length-1)*f)]);
  const measuredWidths=columns.slice(1).map((line,i)=>line.weak||columns[i].weak?null:median(sampleRows.map(row=>row[i+1].x-row[i].x)));

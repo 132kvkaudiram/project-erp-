@@ -4,6 +4,7 @@ import {recordOcrIssue} from '../lib/ocrIssues.js';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {makeCanvas,toGray,binarise} from '../lib/erpStripScan.js';
 import {findErpPhotoPose} from '../lib/erpPhotoPose.js';
+import {erpOuterBoundarySupported} from '../lib/erpOuterRuleEvidence.js';
 import InfoDisclosure from './InfoDisclosure.jsx';
 import {detectDailyReadingTableTilted} from '../lib/dailyTableDetection.js';
 import {readDailyHeaderHints,rotateDailyHeaderHints} from '../lib/dailyHeaderHints.js';
@@ -98,7 +99,7 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
   const binary=binarise(toGray(ctx.getImageData(0,0,c.w,c.h).data,c.w,c.h),c.w,c.h);
   uri=await scope.preview(corrected);if(signal.aborted)return;
   const totalLines=mesh.xs.length+mesh.ys.length;
-  const aligned={...c,canvas:{el:corrected,ctx,w:c.w,h:c.h},binary,uri,manualGrid:true,alignment:{kind:'printed-line-mesh',warpVersion:4,sampling:'original-single-pass-cubic',sourceWidth:el.width,sourceHeight:el.height,originalCanvas:el,corners:sourceQuad,totalLines,detectedLines:totalLines-mesh.weakLines.length,weakLines:mesh.weakLines,uncertainSegments:mesh.uncertainSegments||[],reviewRequired:mesh.reviewRequired,traceUri,mesh,autoOuter:!!detection?.ok,outerDetection:detection?.ok?{method:detection.method,edgeClipped:!!detection.edgeClipped,rotation:detection.rotation||0,skewDeg:Math.round((detection.skewDeg||0)*10)/10}:null,...(daily?{selectionKind:detection?.ok?'daily-previous-present-auto':'daily-previous-present-manual',tableDetection:detection?.ok?{method:detection.method,headerAnchored:!!detection.headerAnchored,needsPairCheck:!!detection.needsPairCheck,rotation:detection.rotation||0,rowRules:detection.rowFractions?.length,columns:['previous','present']}:null}:{})}};
+  const aligned={...c,canvas:{el:corrected,ctx,w:c.w,h:c.h},binary,uri,manualGrid:true,alignment:{kind:'printed-line-mesh',warpVersion:4,sampling:'original-single-pass-cubic',sourceWidth:el.width,sourceHeight:el.height,originalCanvas:el,corners:sourceQuad,totalLines,detectedLines:totalLines-mesh.weakLines.length,weakLines:mesh.weakLines,uncertainSegments:mesh.uncertainSegments||[],reviewRequired:mesh.reviewRequired,traceUri,mesh,autoOuter:!!detection?.ok,outerDetection:detection?.ok?{method:detection.method,edgeClipped:!!detection.edgeClipped,rotation:detection.rotation||0,skewDeg:Math.round((detection.skewDeg||0)*10)/10,boundaryEvidence:detection.boundaryEvidence||null}:null,...(daily?{selectionKind:detection?.ok?'daily-previous-present-auto':'daily-previous-present-manual',tableDetection:detection?.ok?{method:detection.method,headerAnchored:!!detection.headerAnchored,needsPairCheck:!!detection.needsPairCheck,rotation:detection.rotation||0,rowRules:detection.rowFractions?.length,columns:['previous','present']}:null}:{})}};
   showAlignment(daily?groupDailyAlignedRows(aligned,dailyRows,dailyPreviousKeys):aligned,scope);displayed=true;
   setShowTrace(false);setLine(1);setZoom(3);setPan(true);setStatus('');setIssueCursor(-1);setCell(null);
   }finally{
@@ -293,6 +294,8 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
  };
  const edgeLabels=editing?cal.ys:SHEET_ROWS.map((_,i)=>i/28*h);
  const meshIndex=l=>daily&&l.axis==='ys'?(cal?.dailyAlignment?.rowBoundaries[l.i]??l.i):l.i;
+ const independentOuterCount=editing?(cal.alignment?.weakLines||[]).filter(l=>l.axis==='xs'&&erpOuterBoundarySupported(cal.alignment,l.index)).length:0;
+ const unverifiedWeakCount=editing?(cal.alignment?.weakLines?.length||0)-independentOuterCount:0;
  const lensPoint=lens?.kind==='corner'&&!editing?quad?.[lens.i]:lens?.kind==='line'&&editing?{x:lens.axis==='xs'?cal.xs[lens.i]:Math.max(0,Math.min(w,lens.point.x)),y:lens.axis==='ys'?cal.ys[lens.i]:Math.max(0,Math.min(h,lens.point.y))}:null;
  const magnifier=lensPoint?{...lens,point:lensPoint,label:lens.kind==='corner'?`${lens.i+1}. ${corners[lens.i]}`:lens.axis==='xs'?'कॉलम की सीमा':'पंक्ति की सीमा'}:null;
  return <div data-erp-grid-align data-daily-grid-align={daily||undefined} role="dialog" aria-modal="true" aria-label={daily?'Daily Energy grid alignment':'Logsheet grid alignment'} className="fixed inset-0 z-[80] bg-slate-950 flex flex-col text-white" style={{height:'100dvh'}}>
@@ -318,7 +321,8 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
     {!originalTrace&&(editing||daily||!busy)&&<g opacity={opacity} pointerEvents="none">{lines.map(l=>{
       const rule=cal?.alignment?.mesh?.[l.axis==='xs'?'columns':'rows']?.[meshIndex(l)];
       const selected=editing&&axis===l.axis&&line===l.i;
-      const stroke=rule?.weak?'#fbbf24':selected?'#fb923c':l.axis==='xs'?'#4ade80':'#38bdf8';
+      const independentlySupported=l.axis==='xs'&&erpOuterBoundarySupported(cal?.alignment,l.i);
+      const stroke=rule?.weak&&!independentlySupported?'#fbbf24':selected?'#fb923c':l.axis==='xs'?'#4ade80':'#38bdf8';
       const xy=points=>points.map(p=>p.x+','+p.y).join(' ');
       return <g key={l.axis+l.i}>
        {showTrace?<polyline data-grid-line={l.axis+':'+l.i} points={xy(meshLinePoints(cal.alignment.mesh,l.axis,meshIndex(l)))} fill="none" stroke={stroke} strokeWidth="1" vectorEffect="non-scaling-stroke"/>:
@@ -344,7 +348,7 @@ export default function ErpGridAlignModal({imageSrc,onAligned,onCancel,initialCa
    {busy?<p role="status">{status||'फोटो और ग्रिड तैयार हो रहे हैं…'}</p>:<>
     {status&&<p className="text-xs text-amber-200">{status}</p>}
     {editing&&daily&&cal.alignment?.selectionKind==='daily-previous-present-auto'&&<p data-daily-auto-selection className="text-xs text-teal-200">ऑटो चयन: पिछली + वर्तमान के दोनों कॉलम। पहली और आखिरी मीटर reading तथा दशमलव फोटो से जाँचें।</p>}
-    {editing&&cal.alignment?.kind==='printed-line-mesh'&&<p data-grid-detection className="text-xs text-slate-200">{cal.alignment.detectedLines}/{cal.alignment.totalLines||94} लाइनें पहचानीं।{cal.alignment.weakLines.length?` ${cal.alignment.weakLines.length} पीली सीमाएँ अस्पष्ट हैं; उन्हें फोटो से मिलाएँ।`:' हर अंक अपने खाने में है, यह जाँचें।'}</p>}
+    {editing&&cal.alignment?.kind==='printed-line-mesh'&&<p data-grid-detection className="text-xs text-slate-200">{cal.alignment.detectedLines+independentOuterCount}/{cal.alignment.totalLines||94} लाइनें पहचानीं।{independentOuterCount?` ${independentOuterCount} बाहरी किनारे पंक्ति के सिरों से सत्यापित।`:''}{unverifiedWeakCount?` ${unverifiedWeakCount} पीली सीमाएँ अस्पष्ट हैं; उन्हें फोटो से मिलाएँ।`:' हर अंक अपने खाने में है, यह जाँचें।'}</p>}
     {editing&&review.issues.length>0&&<div data-grid-review className="text-xs text-amber-200 flex flex-wrap items-center gap-2"><button data-grid-review-next className="rounded bg-amber-950 border border-amber-600 px-3 py-2" onClick={focusIssue}>⚠ {review.issues.length} जगह जाँचें →</button><span>{issueCursor>=0&&review.issues[issueCursor]?`${issueCursor+1}/${review.issues.length} · ${review.issues[issueCursor].reason}${review.issues[issueCursor].outer?' सुधारने के लिए “टेबल के कोने” खोलें।':''}`:'अस्पष्ट सीमा पर टैप करके सीधे पहुँचें।'}</span></div>}
     <details><summary className="text-xs cursor-pointer">{editing?'ज़रूरत हो तो लाइन ठीक करें':'चार कोने / फोटो का आकार ठीक करें'}</summary>
     <div className="flex gap-2 items-center text-xs">

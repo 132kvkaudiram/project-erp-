@@ -36,9 +36,10 @@ export function approveErpReadings(readings,{indices,at=Date.now()}={}){
   const anchorCol=candidates.includes(cell.anchorCol)?cell.anchorCol:matching?.col??referenceColumn(cell.key);
   const fromSuggestion=cell.value===''||cell.value===null||cell.value===undefined;
   const zeroMarker=erpZeroMarker(fromSuggestion?cell.suggested:cell.value,cell.key)||cell.zeroMarker;
+  const reference=fromSuggestion&&cell.phaseReferenceCandidate&&cell.phaseReferenceCandidate.anchorCol===anchorCol&&cell.phaseReferenceCandidate.observedB===value?cell.phaseReferenceCandidate:null;
   return {...cell,value,status:cell.temperatureEstimate?'temperature-estimated':'operator-approved',anchorCol,...(value==='0'&&zeroMarker?{zeroMarker}:{}),
    operatorApproval:{at,value,originalStatus:cell.status,fromSuggestion,kind:cell.temperatureEstimate||cell.mvaEstimate||cell.powerEstimate?'estimate':fromSuggestion?'suggestion':'reading',reason:cell.reason||''},
-   ...(field?.cols.length===3?{phaseValues:{...cell.phaseValues,[anchorCol]:value}}:{}),
+   ...(field?.cols.length===3?{phaseValues:{...cell.phaseValues,[anchorCol]:value,...(reference?{[reference.unclearCol]:reference.estimatedY}:{})},...(reference?{estimatedCols:[reference.unclearCol]}:{})}:{}),
   };
  });
  // The explicit action also fills absent companions of a manually corrected

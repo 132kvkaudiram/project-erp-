@@ -22,7 +22,10 @@ const cache=createOcrPageCache({storage:typeof localStorage==='undefined'?null:l
 export async function cloudVision(image,options){
   if(options.signal?.aborted)throw new DOMException('Scan cancelled','AbortError');
   // Only labelled page parsers opt in; arbitrary chat output is not reused.
-  const key=options.cachePage?await cache.key(image,options):null;
+  // A restricted independent read must be fresh. Otherwise the page cache
+  // could return the original provider even though fallback excludes it.
+  // Do not let its result replace the ordinary page's cached answer either.
+  const key=options.cachePage&&!options.excludeProviders?.length?await cache.key(image,options):null;
   const hit=key&&!options.bypassCache?cache.get(key):null;
   const complete=r=>!r?.cells||r.cells.every(c=>!c.problem&&c.raw!==null&&c.raw!=='');
   if(hit&&complete(hit)){if(options.signal?.aborted)throw new DOMException('Scan cancelled','AbortError');return {...hit,__cacheHit:true}}

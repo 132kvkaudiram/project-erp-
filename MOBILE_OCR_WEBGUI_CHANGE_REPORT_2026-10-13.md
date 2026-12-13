@@ -1028,3 +1028,17 @@ Daily और ERP में ग्रिड की पुष्टि से प�
 - JPEG Blob previews release obsolete canvases and URLs, preserve original OCR pixels, and use the faster verified WebView encoding route. Memory/allocation failures are recorded.
 - UFR missing-time instructions and a stale-cloud-pull race in tripping sync have been fixed. ERP regression 77/77 and tripping regression 28/28 passed.
 - The new strict geometry rules remain in advisory mode pending the clean-photo acceptance threshold. Full photo evidence and release checks are recorded in RELEASE_1.4.15.md.
+
+## v1.4.16 operational update (11-12-2026)
+- ERP auto-grid uses 13-band column-ID registration on curved perspective photos, tracking each printed column; actual tilted sample support 4.76% → 97.88%, strict errors 2 → 0 and warnings 38 → 2. Clean sample 0 errors and 1 warning.
+- Targeted three-phase recheck now covers clipped first digits, plausible-but-wrong single-digit substitutions, abrupt duplicate row values and significant phase disagreement. Original photo context allows writer-specific 3/7 comparisons without erasing ink. Corrections require independent literal recheck evidence; uncertain values remain in review.
+- Actual earlier Gemini samples for 4 Dec 22:00 T/F-II: 37/38/38. Prior 78 and corrected 38 preserved; source/phone WebView replay verified that correction. Latest live `vivo-final-cross-clean`: 22/22, 20 exact + 2 station estimates, no mismatch/hold. `vivo-final-rank-peak`: 86/110, 24 held; manual comparison of 104 fields: 74 exact, 10 estimates, 19 held, 1 mismatch (temperature 46→48). Current 22h R37/Y18/B78 remained under review; final context request still received Coarena after fallback. Live OCR reliability for that glyph is not yet established consistently.
+- Single-phase main-equipment 8/18/78 without a corroborating nearby current triggers focused triplet reread. The bounded final context retry ranks glyph conflicts by proportional severity and prefers another vision provider, preserving the ordinary fallback chain. Regression checks passed. Temperature confidence ≤.90 with two matching clear neighbours and ≥2°C divergence now triggers photo review, never automatic interpolation; targeted regression passed. Final live acceptance and signed readback pending. See RELEASE_1.4.16.md and IMPLEMENTATION_PLAN_1.4.16.md for details.
+
+### v1.4.16 final mobile verification — 11-12-2026
+
+VIVO V2219 पर अंतिम APK में दोबारा वास्तविक scan: साफ फोटो 22/22, 0 mismatch, 0 review; टेढ़ी फोटो 83/110, 27 review, जाँची गई 104 fields में 0 स्वीकृत गलत reading। 19:00 पर गलत 48 और 22:00 में 38 का विवाद review में रुका। ग्रिड support 97.884%, 0 errors / 2 warnings। अंतिम signed APK version 1.4.16 / 124 का installed hash `a00a0428f40e4937a4f1af79eb4e32a3ff7fb2feb9c1ad591c198683eaab833e` समान मिला। पुराने records और OCR cache सुरक्षित। Update channel v1.4.14 पर यथावत, क्योंकि automatic 38 live confirmation बाकी है। विस्तृत evidence RELEASE_1.4.16.md।
+
+### v1.4.17 — 12 दिसंबर 2026
+
+OCR अब छपी खड़ी लाइन से जुड़े अंक के लिए मूल बॉक्स और हल्की की गई ग्रिड लाइन वाला दृश्य पढ़ता है। 22:00 के वास्तविक VIVO OCR में मिला R37/Y38/B38 अंतिम स्वीकृति नियम से सत्यापित है। अस्पष्ट Y पर फ़ोटो में मिले B38 को समीक्षा सुझाव के रूप में दिखाने का रास्ता भी सत्यापित है। साफ़ फोटो के लाइव परीक्षण में 22/22 फ़ील्ड भरे। तिरछी फोटो के व्यापक परीक्षण में बची Oil T/F2 त्रुटि और समीक्षा वाले फ़ील्ड RELEASE_1.4.17.md में दर्ज हैं। Signed v1.4.17 / code 125 का इंस्टॉल किया हुआ APK रिलीज़ फ़ाइल से SHA-256 मिलान में सही है।

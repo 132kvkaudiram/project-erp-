@@ -1,6 +1,7 @@
 import {uncertainRulePoints} from '../lib/erpGridMesh.js';
 import React,{useLayoutEffect,useMemo,useRef} from 'react';
 import {projectGridPoint,quadProjection} from '../lib/erpGridAlignment.js';
+import {erpOuterBoundarySupported} from '../lib/erpOuterRuleEvidence.js';
 
 // Display the oriented source canvas directly. Only the traced coordinates
 // travel through the homography. The photograph never takes a second warp.
@@ -18,11 +19,12 @@ export default function ErpOriginalGridTrace({source,alignment,opacity}){
   }).join(' ');
   return [['xs',mesh.columns],['ys',mesh.rows]].flatMap(([axis,rules])=>rules.flatMap((rule,index)=>{
    const id=axis+':'+index;
-   const boundary={id,color:rule.weak?'#fbbf24':axis==='xs'?'#4ade80':'#38bdf8',points:project(rule.points)};
+   const supported=axis==='xs'&&erpOuterBoundarySupported(alignment,index);
+   const boundary={id,color:rule.weak&&!supported?'#fbbf24':axis==='xs'?'#4ade80':'#38bdf8',points:project(rule.points)};
    const uncertain=(rule.uncertainSegments||[]).map(segment=>({id:id+':'+segment.from,color:'#fbbf24',points:project(uncertainRulePoints(rule,axis,segment))}));
    return [boundary,...uncertain];
   }));
- },[mesh,corners]);
+ },[mesh,corners,alignment.outerDetection]);
  const holder=useRef(null);
  useLayoutEffect(()=>{
   const host=holder.current;

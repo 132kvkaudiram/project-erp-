@@ -24,6 +24,24 @@ for(const raw of [null,undefined,'',' ','?','.','/','8D','TR1P','missing']){
 assert.equal(safeCloudSample(undefined,'CUR_TF1').problem,'not-attempted');
 assert.equal(safeCloudSample({raw:null,confidence:0,problem:'missing-id'},'CUR_TF1').suggested,'');
 const weak=safeCloudSample({raw:'S/D',confidence:.4},'CUR_TF1');assert.equal(weak.text,'');assert.equal(weak.suggested,'0');assert.equal(weak.problem,'weak','Uncertain marker still needs user confirmation');
+// Peak-hour capacitor boxes: two independently observed, individually weak
+// printed dash/word markers can prove an explicit zero; a blank or number
+// never serves as a second marker.
+const capJobs=[61,62,63].map(col=>({id:`h18_c${col}`,key:'CUR_CAP',col,hour:18,box:{toDataURL:()=>''}}));
+const cap=(samples)=>assembleCloudReadings(capJobs,samples).find(r=>r.key==='CUR_CAP');
+const twoWeak={h18_c61:{raw:'-',confidence:.70,currentRecheck:true},h18_c62:{raw:'-',confidence:.75,currentRecheck:true}};
+const threeWeak={...twoWeak,h18_c63:{raw:'-',confidence:.73,currentRecheck:true}};
+for(const samples of [twoWeak,threeWeak]){
+ const r=cap(samples);
+ assert.equal(r.value,'0');assert.equal(r.zeroMarker,'-');assert.deepEqual(Object.values(r.phaseValues),['0','0','0']);
+ assert.equal(r.evidence.find(e=>e.col===62).text,'-');
+}
+assert.equal(cap({h18_c61:twoWeak.h18_c61}).value,'');
+assert.equal(cap({...twoWeak,h18_c62:{raw:'-',confidence:.69}}).value,'');
+assert.equal(cap({...twoWeak,h18_c63:{raw:'8',confidence:.95}}).value,'');
+assert.equal(cap({...twoWeak,h18_c63:{raw:'0',confidence:.95}}).value,'');
+assert.equal(cap({...twoWeak,h18_c63:{raw:null,confidence:0,problem:'recheck-conflict'}}).value,'');
+assert.equal(cap({...twoWeak,h18_c63:{raw:null,confidence:0,phasePending:true}}).value,'');
 const jobs=[{id:'h7_c15',hour:7,col:15,key:'CUR_TF1',box:{toDataURL:()=>''}},{id:'h7_c24',hour:7,col:24,key:'CUR_TF2',box:{toDataURL:()=>''}},{id:'h7_c17',hour:7,col:17,key:'LOAD_TF1',box:{toDataURL:()=>''}},{id:'h7_c26',hour:7,col:26,key:'LOAD_TF2',box:{toDataURL:()=>''}}];
 const readings=assembleCloudReadings(jobs,{h7_c15:{raw:'S/D',confidence:1},h7_c24:{raw:'26',confidence:1},h7_c17:{raw:'—',confidence:1},h7_c26:{raw:'5.6',confidence:1}});
 assert.equal(readings.find(c=>c.key==='CUR_TF1').value,'0');assert.equal(readings.find(c=>c.key==='CUR_TF2').value,'26');

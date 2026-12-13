@@ -1,6 +1,7 @@
 import {meshCellPoint} from './erpGridMesh.js';
 import {quadProjection,projectGridPoint,validGridBoundaries} from './erpGridAlignment.js';
 import {localGridCellRect,shortDailySpareRows} from './gridCellGeometry.js';
+import {erpOuterBoundarySupported} from './erpOuterRuleEvidence.js';
 
 // Review geometry never reads, repairs, or invents a number. Coordinates here
 // are the rectified picture's coordinates, also used by the editable overlay.
@@ -90,10 +91,10 @@ export function assessGridReview(cal,{rowIndices,selectedHours,enforceAuditRules
   if(selectedSet.has(row))push(severityList,{id:`daily-spare-row:${row}`,kind:'DAILY_SPARE_ROW_MISMATCH',axis:'ys',index:row+1,x:w/2,y:ys[row+1],reason:'मीटर और उसके खाली खाने की कुल ऊँचाई कम है। दोनों खानों की सीमाएँ मिलाएँ।'});
  }
  const crossesScan=({from,to})=>Number.isFinite(from)&&Number.isFinite(to)&&selected.some(row=>Math.min(to,ys[row+1])>Math.max(from,ys[row]));
- const unsupportedOuter=[0,xs.length-1].find(i=>
+ const unsupportedOuter=[0,xs.length-1].find(i=>!erpOuterBoundarySupported(cal.alignment,i)&&(
   weakLines.some(l=>l.axis==='xs'&&l.index===i)||
   mesh?.columns?.[i]?.unsupportedRanges?.some(crossesScan)||
-  mesh?.uncertainSegments?.some(s=>s.axis==='xs'&&s.index===i&&crossesScan(s)));
+  mesh?.uncertainSegments?.some(s=>s.axis==='xs'&&s.index===i&&crossesScan(s))));
  const shiftSuspected=mesh?.weakColumnRegistration&&unsupportedOuter!==undefined;
  if(mesh?.templateColumns){
   push(warnings,{id:'column-template',kind:'column-template',axis:'xs',index:0,x:0,y:focusY,reason:'कुछ कॉलम छपे नमूने से मिले हैं। ट्रांसफॉर्मर और फीडर के कॉलम फोटो से मिलाएँ।'});
@@ -109,6 +110,7 @@ export function assessGridReview(cal,{rowIndices,selectedHours,enforceAuditRules
  for(const weak of weakLines){
   const {axis}=weak,index=logicalIndex(axis,weak.index),lines=cal[axis];
   if(!['xs','ys'].includes(axis)||!Number.isInteger(index)||index<0||index>=lines.length||axis==='ys'&&!relevantBoundary(index))continue;
+  if(axis==='xs'&&erpOuterBoundarySupported(cal.alignment,index))continue;
   const outer=index===0||index===lines.length-1;
   const prior=reference(axis);
   const adjacentMismatch=prior?.length===lines.length&&[index-1,index].some(cell=>{
@@ -131,6 +133,7 @@ export function assessGridReview(cal,{rowIndices,selectedHours,enforceAuditRules
  for(const segment of mesh?.uncertainSegments||[]){
   const {axis}=segment,index=logicalIndex(axis,segment.index),lines=cal[axis];
   if(!['xs','ys'].includes(axis)||!Number.isInteger(index)||index<0||index>=lines.length||!Number.isFinite(segment.from)||!Number.isFinite(segment.to))continue;
+  if(axis==='xs'&&erpOuterBoundarySupported(cal.alignment,index))continue;
   if(axis==='ys'&&!relevantBoundary(index))continue;
   const extent=axis==='xs'?h:w,a=clamp(Math.min(segment.from,segment.to),0,extent),b=clamp(Math.max(segment.from,segment.to),0,extent);
   if(b<=a)continue;

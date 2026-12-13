@@ -6,6 +6,10 @@ assert.equal(manifest.find(j=>j.id==='h19_c6').row,19); // :30 row must not shif
 assert.equal(manifest.find(j=>j.id==='h13_c15').key,'CUR_TF1');
 assert.equal(manifest.find(j=>j.id==='h13_c39').key,'CUR_TEHSIL');
 const lean=erpGridManifest([13],{phaseMode:'reference',temperatureAnchor:'oil'});assert.equal(lean.length,20);assert(!lean.some(j=>j.key.startsWith('WIND')));assert.equal(paginateCloudGridJobs(erpGridManifest([7,8,9,10,11,12,13,14],{phaseMode:'reference',temperatureAnchor:'oil'})).length,4);
+const selected=erpGridManifest([18,19,20,21,22],{phaseMode:'reference',temperatureAnchor:'oil'});
+const separated=paginateCloudGridJobs(selected,{separateHours:true});
+assert.equal(separated.length,5);assert(separated.every(page=>page.length===20&&new Set(page.map(j=>j.hour)).size===1));
+assert.deepEqual(separated.flat().map(j=>j.id).sort(),selected.map(j=>j.id).sort());
 assert.throws(()=>erpGridManifest([0]),/1–8/);
 const gray=grayContrastPixels(new Uint8ClampedArray([90,130,160,255,120,120,120,255,128,128,128,255]),20);
 assert.equal(gray[0],gray[1]);assert.equal(gray[1],gray[2]);assert.equal(gray[3],255);

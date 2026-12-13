@@ -9,7 +9,8 @@ const cases=[
  {id:'historic-column-risk',photo:'verification/mobile-keys-1.4.4/IMG_20261118_100042.jpg',hours:[17]},
  {id:'peak-dec04',photo:'C:/Users/Sandeep/Downloads/IMG_20261205_232744_HDR.jpg',hours:[18,19,20,21,22]},
 ];
-const out='verification/mobile-keys-1.4.15/desktop-audit';
+const version=JSON.parse(await readFile('package.json','utf8')).version;
+const out=process.argv[2]||`verification/mobile-keys-${version}/desktop-audit`;
 await mkdir(out,{recursive:true});
 const server=await createServer({server:{host:'127.0.0.1',port:5389,strictPort:true}});
 server.middlewares.use((req,res,next)=>{if(req.url==='/audit-empty'){res.setHeader('Content-Type','text/html');return res.end('<!doctype html><html><body></body></html>')}next()});

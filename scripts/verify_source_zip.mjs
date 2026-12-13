@@ -77,6 +77,8 @@ if(since(1,3,101)){
 }
 if(since(1,4,2)&&!names.includes('src/lib/dailyEnergySync.js'))throw Error('Daily Energy sync fix missing');
 if(since(1,4,15))for(const file of ['src/lib/erpShiftGate.js','src/lib/gridPhotoResources.js','src/lib/cloudRecordSync.js','scripts/test_erp_shift_gate.mjs','scripts/test_grid_photo_resources.mjs','scripts/test_grid_canvas_loading.mjs','scripts/audit_grid_photos.mjs'])if(!names.includes(file))throw Error('Grid audit source missing: '+file);
+if(since(1,4,16))for(const file of ['src/lib/erpOuterRuleEvidence.js','scripts/test_erp_outer_rule_evidence.mjs','scripts/test_erp_leading_digit_recheck.mjs','scripts/compare_photo_truth.mjs'])if(!names.includes(file))throw Error('Curved registration evidence source missing: '+file);
+if(since(1,4,17))for(const file of ['src/lib/ocrRulePreview.js','src/lib/handwritingViews.js','src/lib/erpReadingApproval.js','src/lib/ocrProviderPolicy.js','scripts/test_ocr_rule_preview.mjs','scripts/verify_ocr_rule_photo.mjs','scripts/verify_live_erp_photo_source.mjs'])if(!names.includes(file))throw Error('Handwriting recovery source missing: '+file);
 for(const name of orderedKeys)if(!new RegExp('^'+name+'=.+$','m').test(envText))throw Error('Requested OCR env configuration missing: '+name);
 const result={version,archive:path,bytes:archiveBytes.length,sizeMB:Math.round(archiveBytes.length/10_000)/100,sha256:createHash('sha256').update(archiveBytes).digest('hex'),files:names.length,androidIncluded:true,requiredFilesPresent:true,buildCachesIncluded:false,ocrEnvEntriesVerified:orderedKeys.length,serverCredentialIncluded:false};
 await writeFile(`verification/mobile-keys-${version}/source-package-audit${suffix}.json`,JSON.stringify(result,null,2));

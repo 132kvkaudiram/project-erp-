@@ -110,7 +110,7 @@ export const GEMINI_MODELS = [
 /* ★ T102: ऐप का version — failure-messages में ईमानदारी से दिखे ताकि
    पुराने build पर हुई scan की गड़बड़ी नए build के सिर न मढ़े
    (T96 की सीख — scan-log बिना version के अधूरा सबूत था)। */
-export const APP_VERSION = '1.4.15';
+export const APP_VERSION = '1.4.17';
 // ★ T99 (11-Oct-2026, PC live-test का नतीजा): gemini-3.1-pro HTTP 404
 //    "model not found" दे रहा है — Google ने उसे API से हटा दिया।
 //    T94 का duo (3.8 Flash + 3.1 Pro) अब नहीं चल सकता: मरा racer

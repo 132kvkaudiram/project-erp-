@@ -89,9 +89,16 @@ export function createProviderSession({readers,available=()=>true,now=Date.now,s
     return delay;
   };
   async function read(image,options={}){
+    if(options.signal?.aborted)throw new DOMException('Scan cancelled','AbortError');
     const selected=options.provider||'gemini';
     if(!CLOUD_OCR_PROVIDERS.includes(selected))throw Error('Cloud OCR provider चुनें।');
-    const order=providerFallbackOrder(selected);
+    // Scoped independent rereads must never fall back to a reader that
+    // produced the disputed observation. Every path (including a hedge,
+    // deferred quota retry and forced busy-rest probe) uses this same order.
+    // Ordinary page reads retain their established fallback order.
+    const excluded=new Set(options.excludeProviders||[]);
+    const order=providerFallbackOrder(selected).filter(provider=>!excluded.has(provider));
+    if(!order.length)throw Object.assign(Error('स्वतंत्र OCR provider उपलब्ध नहीं है। विवादित रीडिंग जाँच में रखें।'),{terminal:true,kind:'provider-unavailable'});
     const hasReadyBackup=async excluded=>{for(const p of order)if(p!==excluded&&typeof readers[p]==='function'&&(!cooldown.has(p)||cooldown.get(p).until<=now())&&await available(p))return true;return false;};
     const failures=[],attempts=[],unusable=[],retried=new Set(),deferred=new Set(),hedgedDone=new Set(),forced=new Set(),deadline=now()+(options.timeoutMs||90000);
     let hedged=false;
@@ -216,7 +223,7 @@ export function createProviderSession({readers,available=()=>true,now=Date.now,s
       }
     }
     if(unusable.length)throw unusable[0];
-    throw Object.assign(Error(failures.join('\n')||'Cloud OCR अभी उपलब्ध नहीं है। सेव readings सुरक्षित हैं; सीमा/व्यस्तता कम होने पर बचे बॉक्स दोबारा पढ़ें।'),{terminal:true,kind:'provider-unavailable'});
+    throw Object.assign(Error(failures.join('\n')||(excluded.size?'स्वतंत्र OCR provider अभी उपलब्ध नहीं है। विवादित रीडिंग जाँच में रखें।':'Cloud OCR अभी उपलब्ध नहीं है। सेव readings सुरक्षित हैं; सीमा/व्यस्तता कम होने पर बचे बॉक्स दोबारा पढ़ें।')),{terminal:true,kind:'provider-unavailable'});
   }
   read.status=()=>[...cooldown].filter(([,state])=>state.until>now()).map(([provider,state])=>({provider,...state}));
   return read;

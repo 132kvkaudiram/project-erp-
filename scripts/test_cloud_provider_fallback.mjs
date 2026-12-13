@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createProviderSession,providerFailure,classifyOpenRouterError,quotaRetryInfo} from '../src/lib/ocrProviderPolicy.js';
+import {CLOUD_OCR_PROVIDERS,createProviderSession,providerFailure,classifyOpenRouterError,quotaRetryInfo} from '../src/lib/ocrProviderPolicy.js';
 import {groqVisionBody} from '../src/lib/alternativeOcr.js';
 const t=Date.UTC(2026,9,14,12);
 assert.equal(quotaRetryInfo({'Retry-After':'30'},{},'groq',t).retryAt,t+30000);
@@ -150,3 +150,49 @@ const sleep=(ms,signal)=>new Promise((resolve,reject)=>{const timer=setTimeout(r
  assert.match(r.__providerWarnings[0],/Invalid OCR JSON/);
 }
 console.log('PASS v1.3.95 stall handling: hedged backup for a silent provider, slow provider still wins, no hedge without backup, escalating busy rest, forced request when all are resting, unusable answer → next provider.');
+{
+ // A prior Coarena triplet must not win the independent reread via ordinary
+ // fallback when the preferred Gemini reader is cooling down. This scope
+ // must not disable Coarena for subsequent normal pages.
+ const seen=[];
+ const independent=createProviderSession({now:()=>t,readers:{
+  gemini:async image=>{seen.push(['gemini',image]);throw Object.assign(Error('429 daily'),{retryAt:t+86400000,resetKnown:true});},
+  coarena:async image=>{seen.push(['coarena',image]);return {cells:[{raw:'18'}]};},
+  groq:async image=>{seen.push(['groq',image]);return {cells:[{raw:'38'}]};},
+ }});
+ const ordinary=await independent('first',{provider:'gemini'});
+ assert.equal(ordinary.__source,'coarena');
+ const result=await independent('disputed triplet',{provider:'gemini',excludeProviders:['coarena']});
+ assert.equal(result.__source,'groq');assert.deepEqual(result.__providerAttempts,['groq']);
+ assert.deepEqual(seen,[['gemini','first'],['coarena','first'],['groq','disputed triplet']]);
+ assert.equal((await independent('next ordinary page',{provider:'gemini'})).__source,'coarena');
+ await assert.rejects(independent('no candidates',{provider:'gemini',excludeProviders:CLOUD_OCR_PROVIDERS}),e=>e.terminal===true&&e.kind==='provider-unavailable');
+ assert.equal(seen.length,4,'All-excluded read performs no requests');
+}
+{
+ // A same-source hedge must be excluded too, not merely the first provider
+ // chosen from the ordinary chain.
+ const launched=[];
+ const hedge=createProviderSession({hedgeMs:20,readers:{
+  gemini:async(_,o)=>{launched.push('gemini');await sleep(5000,o.signal);return {cells:[{raw:'18'}]};},
+  coarena:async()=>{launched.push('coarena');return {cells:[{raw:'18'}]};},
+  groq:async()=>{launched.push('groq');return {cells:[{raw:'38'}]};},
+ }});
+ const r=await hedge('disputed triplet',{provider:'gemini',excludeProviders:['coarena']});
+ assert.equal(r.__source,'groq');assert(r.__hedged);
+ assert.deepEqual(launched,['gemini','groq']);
+}
+{
+ // The forced busy-rest probe may retry a permitted provider, never an
+ // excluded prior reader even when it is the requested first provider.
+ const seen=[];
+ const forced=createProviderSession({now:()=>t,readers:{
+  gemini:async()=>{seen.push('gemini');throw Error('503 busy');},
+  coarena:async()=>{seen.push('coarena');throw Error('503 busy');},
+ }});
+ await assert.rejects(forced('first',{provider:'coarena'}));
+ assert.deepEqual(seen,['coarena','gemini']);
+ await assert.rejects(forced('isolated',{provider:'coarena',excludeProviders:['coarena']}));
+ assert.deepEqual(seen,['coarena','gemini','gemini']);
+}
+console.log('PASS scoped independent fallback excludes the prior provider during quota rest, hedging and forced retry. All-excluded holds safely; ordinary fallback is unchanged.');

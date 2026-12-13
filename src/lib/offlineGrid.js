@@ -200,6 +200,53 @@ function refineRegisteredBoundaries(template,evidence,w,registration){
  if(result[count]-result[count-1]<2)return null;
  return result;
 }
+
+// A curved sheet can have a complete printed lattice in every short band
+// even though a single vertical projection has almost no continuous rules.
+// Use a well-supported centre band to identify the column numbers, then
+// follow each number into the neighbouring bands inside a bounded corridor.
+// A band that would move an entire column into its neighbour is rejected.
+function recoverBandedColumns(template,binary,w,h){
+ const count=template.length-1,pitch=w/count,half=Math.max(12,Math.round(h*.029));
+ if(h<120||pitch<10)return null;
+ const bandCount=13,bands=[];
+ for(let i=0;i<bandCount;i++){
+  const y=(i+.5)*h/bandCount,a=Math.max(0,Math.floor(y-half)),b=Math.min(h,Math.ceil(y+half));
+  const evidence=longVerticalRuleEvidence(binary,w,h,[a/h,b/h]);
+  const registration=registerGridTemplate(template,evidence,w);
+  const xs=registration.support>=.72?refineRegisteredBoundaries(template,evidence,w,registration):null;
+  bands.push({y,registration,xs});
+ }
+ const centre=Math.floor(bands.length/2);
+ const anchor=bands.map((band,i)=>({band,i})).filter(({band})=>band.xs&&band.registration.support>=.85)
+  .sort((a,b)=>Math.abs(a.i-centre)-Math.abs(b.i-centre)||b.band.registration.support-a.band.registration.support)[0];
+ if(!anchor)return null;
+ const accepted=new Map([[anchor.i,anchor.band]]);
+ for(const direction of [-1,1]){
+  let previous=anchor.band;
+  for(let i=anchor.i+direction;i>=0&&i<bands.length;i+=direction){
+   const band=bands[i];
+   if(!band.xs)continue;
+   const distance=Math.abs(band.y-previous.y)/(h/bandCount);
+   // Independent template registrations may jump by a whole cell where a
+   // handwritten stroke resembles a rule. A real printed lattice drifts
+   // gradually from one narrow strip to the next.
+   const consistent=band.xs.every((x,index)=>{
+    if(index===0||index===count)return true;
+    const margin=Math.min(previous.xs[index]-previous.xs[index-1],previous.xs[index+1]-previous.xs[index]);
+    return Math.abs(x-previous.xs[index])<=Math.max(3,margin*.48*Math.min(1.5,distance));
+   });
+   if(consistent){accepted.set(i,band);previous=band;}
+  }
+ }
+ const reliable=[...accepted.entries()].sort((a,b)=>a[0]-b[0]);
+ if(reliable.length<Math.ceil(bandCount*.8)||reliable[0][0]>1||reliable.at(-1)[0]<bandCount-2||
+   reliable.some(([i],n)=>n>0&&i-reliable[n-1][0]>2))return null;
+ const support=reliable.reduce((sum,[,b])=>sum+b.registration.support,0)/reliable.length;
+ return {xs:anchor.band.xs,bands:reliable.map(([,b])=>({y:b.y,xs:b.xs})),registration:{
+  left:anchor.band.registration.left,right:anchor.band.registration.right,q:anchor.band.registration.q,
+  support,bandCount,reliableBands:reliable.length,minBandSupport:Math.min(...reliable.map(([,b])=>b.registration.support))}};
+}
 export function selectInitialGridColumns(vertical,w,weights,columnCounts=null,binary=null){
  const expectedGrid=fitBoundaries([],w,weights);
  const cleaned=weights.length===64&&columnCounts?cleanRuleLines(vertical,columnCounts,w):vertical;
@@ -215,6 +262,8 @@ export function selectInitialGridColumns(vertical,w,weights,columnCounts=null,bi
    const xs=refined||global;
    if(xs.every((x,i)=>Number.isFinite(x)&&(!i||x-xs[i-1]>=2)))return {xs,complete:false,mode:refined?'global-rule-registration':'global-rule-registration-no-local-snap',cleaned,expectedGrid,registration:{left:registration.left,right:registration.right,q:registration.q,support:registration.support}};
   }
+  const banded=recoverBandedColumns(expectedGrid,binary,w,height);
+  if(banded)return {xs:banded.xs,columnBands:banded.bands,complete:false,mode:'banded-rule-registration',cleaned,expectedGrid,registration:{...banded.registration,initialSupport:registration.support}};
   return {xs:expectedGrid,complete:false,mode:'weighted-template',cleaned,expectedGrid,registration:{left:registration.left,right:registration.right,q:registration.q,support:registration.support,reason:'low-rule-support-or-spacing'}};
  }
  // A one-dimensional projection cannot distinguish a printed rule from a
@@ -233,7 +282,7 @@ export async function calibrateOfflineGrid(uri,options={}){
  const columnSelection=selectInitialGridColumns(vertical,w,weights,counts,bin);
  const xs=columnSelection.xs;
  const ys=horizontal.length===nRows+1?[0,...horizontal.slice(1,-1),h]:fitBoundaries(horizontal,h,options.rowWeights||Array(nRows).fill(1));
- return {canvas,w,h,xs,ys,binary:bin,verticalCount:vertical.length,horizontalCount:horizontal.length,columnDetection:columnSelection.mode,columnRegistration:columnSelection.registration||null,columnWeights:weights,...(options.includeUri===false?{}:{uri:canvas.el.toDataURL('image/jpeg',.93)})};
+ return {canvas,w,h,xs,ys,binary:bin,verticalCount:vertical.length,horizontalCount:horizontal.length,columnDetection:columnSelection.mode,columnRegistration:columnSelection.registration||null,columnWeights:weights,columnBands:columnSelection.columnBands,...(options.includeUri===false?{}:{uri:canvas.el.toDataURL('image/jpeg',.93)})};
 }
 
 export function dailyOfflineRows(feeders){

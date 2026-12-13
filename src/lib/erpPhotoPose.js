@@ -2,6 +2,7 @@ import { detectErpTableQuadTilted } from './erpTableDetection.js';
 import { validGridQuad } from './erpGridAlignment.js';
 import { binarise } from './scanImagePixels.js';
 import { estimateRuleConvergence } from './gridPerspective.js';
+import { refineErpOuterEndpoints,measureErpOuterEndpoints } from './erpOuterRuleEvidence.js';
 
 export function turnGray(gray, w, h, turns) {
   if (!turns) return { gray, w, h };
@@ -32,10 +33,14 @@ export function measureErpPhotoTurn(gray, w, h, turns, { wide = false, cache } =
     cache?.set(turns, prepared);
   }
   const { frame, binary, convergence } = prepared;
-  const detection = detectErpTableQuadTilted(binary, frame.w, frame.h,
+  let detection = detectErpTableQuadTilted(binary, frame.w, frame.h,
     { gray: frame.gray, threshold: binarise, wide, convergence });
   if (detection.ok && !validGridQuad(detection.quad, frame.w, frame.h)) {
     return { turns, w: frame.w, h: frame.h, detection: { ok: false, reason: 'टेबल के चार कोने साफ नहीं मिले।' } };
+  }
+  if(detection.ok){
+    const refined=detection.edgeClipped?{quad:detection.quad,boundaryEvidence:measureErpOuterEndpoints(binary,frame.w,frame.h,detection.quad,detection.rowFractions)}:refineErpOuterEndpoints(binary,frame.w,frame.h,detection.quad,detection.rowFractions);
+    detection={...detection,...refined,edgeClipped:!!detection.edgeClipped||refined.quad.some(p=>p.x<4||p.y<4||p.x>frame.w-5||p.y>frame.h-5)};
   }
   return { turns, w: frame.w, h: frame.h, detection };
 }
